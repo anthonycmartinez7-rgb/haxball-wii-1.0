@@ -1,0 +1,478 @@
+// Haxball Wii - homebrew (libogc / GX)
+// Multijugador local con hasta 4 Wiimotes (sostenidas en horizontal).
+// Menu: JUGAR / SALIR
+
+#include <gccore.h>
+#include <wiiuse/wpad.h>
+#include <malloc.h>
+#include <math.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+// ------------------------------------------------------------------
+//  Video / GX
+// ------------------------------------------------------------------
+static void *xfb[2] = { NULL, NULL };
+static int fb = 0;
+static GXRModeObj *rmode = NULL;
+
+static void initVideo(void) {
+    VIDEO_Init();
+    rmode = VIDEO_GetPreferredMode(NULL);
+    xfb[0] = MEM_K0_TO_K1(SYS_AllocateFramebuffer(rmode));
+    xfb[1] = MEM_K0_TO_K1(SYS_AllocateFramebuffer(rmode));
+    VIDEO_Configure(rmode);
+    VIDEO_SetNextFramebuffer(xfb[fb]);
+    VIDEO_SetBlack(false);
+    VIDEO_Flush();
+    VIDEO_WaitVSync();
+    if (rmode->viTVMode & VI_NON_INTERLACE) VIDEO_WaitVSync();
+
+    void *fifo = memalign(32, DEFAULT_FIFO_SIZE);
+    memset(fifo, 0, DEFAULT_FIFO_SIZE);
+    GX_Init(fifo, DEFAULT_FIFO_SIZE);
+
+    GXColor bg = { 24, 28, 34, 255 };
+    GX_SetCopyClear(bg, 0x00ffffff);
+
+    f32 yscale = GX_GetYScaleFactor(rmode->efbHeight, rmode->xfbHeight);
+    u32 xfbHeight = GX_SetDispCopyYScale(yscale);
+    GX_SetScissor(0, 0, rmode->fbWidth, rmode->efbHeight);
+    GX_SetDispCopySrc(0, 0, rmode->fbWidth, rmode->efbHeight);
+    GX_SetDispCopyDst(rmode->fbWidth, xfbHeight);
+    GX_SetCopyFilter(rmode->aa, rmode->sample_pattern, GX_TRUE, rmode->vfilter);
+    GX_SetFieldMode(rmode->field_rendering,
+                    ((rmode->viHeight == 2 * rmode->xfbHeight) ? GX_ENABLE : GX_DISABLE));
+    GX_SetCullMode(GX_CULL_NONE);
+    GX_SetViewport(0, 0, rmode->fbWidth, rmode->efbHeight, 0, 1);
+    GX_CopyDisp(xfb[fb], GX_TRUE);
+    GX_SetDispCopyGamma(GX_GM_1_0);
+
+    // Solo dibujamos formas 2D con color
+    GX_ClearVtxDesc();
+    GX_SetVtxDesc(GX_VA_POS, GX_DIRECT);
+    GX_SetVtxDesc(GX_VA_CLR0, GX_DIRECT);
+    GX_SetVtxAttrFmt(GX_VTXFMT0, GX_VA_POS, GX_POS_XY, GX_F32, 0);
+    GX_SetVtxAttrFmt(GX_VTXFMT0, GX_VA_CLR0, GX_CLR_RGBA, GX_RGBA8, 0);
+    GX_SetNumChans(1);
+    GX_SetNumTexGens(0);
+    GX_SetTevOrder(GX_TEVSTAGE0, GX_TEXCOORDNULL, GX_TEXMAP_NULL, GX_COLOR0A0);
+    GX_SetTevOp(GX_TEVSTAGE0, GX_PASSCLR);
+
+    // Pantalla logica de 640x480
+    Mtx44 proj;
+    guOrtho(proj, 0, 480, 0, 640, 0, 300);
+    GX_LoadProjectionMtx(proj, GX_ORTHOGRAPHIC);
+    Mtx mv;
+    guMtxIdentity(mv);
+    GX_LoadPosMtxImm(mv, GX_PNMTX0);
+    GX_SetZMode(GX_FALSE, GX_ALWAYS, GX_FALSE);
+}
+
+static void present(void) {
+    GX_SetColorUpdate(GX_TRUE);
+    GX_CopyDisp(xfb[fb], GX_TRUE);
+    GX_DrawDone();
+    fb ^= 1;
+    VIDEO_SetNextFramebuffer(xfb[fb]);
+    VIDEO_Flush();
+    VIDEO_WaitVSync();
+}
+
+// ------------------------------------------------------------------
+//  Primitivas de dibujo
+// ------------------------------------------------------------------
+#define COL(r, g, b) ((GXColor){ r, g, b, 255 })
+static const GXColor C_WHITE  = { 245, 245, 245, 255 };
+static const GXColor C_BLACK  = { 15, 15, 15, 255 };
+static const GXColor C_RED    = { 229, 86, 86, 255 };
+static const GXColor C_BLUE   = { 86, 137, 229, 255 };
+static const GXColor C_YELLOW = { 250, 215, 70, 255 };
+static const GXColor C_GREEN  = { 54, 105, 60, 255 };
+static const GXColor C_GREEN2 = { 62, 120, 68, 255 };
+static const GXColor C_GREY   = { 150, 150, 150, 255 };
+
+static void rect(float x, float y, float w, float h, GXColor c) {
+    GX_Begin(GX_QUADS, GX_VTXFMT0, 4);
+    GX_Position2f32(x, y);         GX_Color4u8(c.r, c.g, c.b, c.a);
+    GX_Position2f32(x + w, y);     GX_Color4u8(c.r, c.g, c.b, c.a);
+    GX_Position2f32(x + w, y + h); GX_Color4u8(c.r, c.g, c.b, c.a);
+    GX_Position2f32(x, y + h);     GX_Color4u8(c.r, c.g, c.b, c.a);
+    GX_End();
+}
+
+#define SEGS 28
+static void circle(float cx, float cy, float r, GXColor c) {
+    GX_Begin(GX_TRIANGLEFAN, GX_VTXFMT0, SEGS + 2);
+    GX_Position2f32(cx, cy); GX_Color4u8(c.r, c.g, c.b, c.a);
+    for (int i = 0; i <= SEGS; i++) {
+        float a = 2.0f * (float)M_PI * i / SEGS;
+        GX_Position2f32(cx + cosf(a) * r, cy + sinf(a) * r);
+        GX_Color4u8(c.r, c.g, c.b, c.a);
+    }
+    GX_End();
+}
+
+// Fuente 5x7: A-Z, 0-9, ':', '-', '!', '>'
+static const u8 font[40][7] = {
+    {0x0E,0x11,0x11,0x1F,0x11,0x11,0x11}, // A
+    {0x1E,0x11,0x11,0x1E,0x11,0x11,0x1E}, // B
+    {0x0E,0x11,0x10,0x10,0x10,0x11,0x0E}, // C
+    {0x1E,0x11,0x11,0x11,0x11,0x11,0x1E}, // D
+    {0x1F,0x10,0x10,0x1E,0x10,0x10,0x1F}, // E
+    {0x1F,0x10,0x10,0x1E,0x10,0x10,0x10}, // F
+    {0x0E,0x11,0x10,0x17,0x11,0x11,0x0F}, // G
+    {0x11,0x11,0x11,0x1F,0x11,0x11,0x11}, // H
+    {0x0E,0x04,0x04,0x04,0x04,0x04,0x0E}, // I
+    {0x07,0x02,0x02,0x02,0x02,0x12,0x0C}, // J
+    {0x11,0x12,0x14,0x18,0x14,0x12,0x11}, // K
+    {0x10,0x10,0x10,0x10,0x10,0x10,0x1F}, // L
+    {0x11,0x1B,0x15,0x15,0x11,0x11,0x11}, // M
+    {0x11,0x11,0x19,0x15,0x13,0x11,0x11}, // N
+    {0x0E,0x11,0x11,0x11,0x11,0x11,0x0E}, // O
+    {0x1E,0x11,0x11,0x1E,0x10,0x10,0x10}, // P
+    {0x0E,0x11,0x11,0x11,0x15,0x12,0x0D}, // Q
+    {0x1E,0x11,0x11,0x1E,0x14,0x12,0x11}, // R
+    {0x0F,0x10,0x10,0x0E,0x01,0x01,0x1E}, // S
+    {0x1F,0x04,0x04,0x04,0x04,0x04,0x04}, // T
+    {0x11,0x11,0x11,0x11,0x11,0x11,0x0E}, // U
+    {0x11,0x11,0x11,0x11,0x11,0x0A,0x04}, // V
+    {0x11,0x11,0x11,0x15,0x15,0x15,0x0A}, // W
+    {0x11,0x11,0x0A,0x04,0x0A,0x11,0x11}, // X
+    {0x11,0x11,0x0A,0x04,0x04,0x04,0x04}, // Y
+    {0x1F,0x01,0x02,0x04,0x08,0x10,0x1F}, // Z
+    {0x0E,0x11,0x13,0x15,0x19,0x11,0x0E}, // 0
+    {0x04,0x0C,0x04,0x04,0x04,0x04,0x0E}, // 1
+    {0x0E,0x11,0x01,0x02,0x04,0x08,0x1F}, // 2
+    {0x1F,0x02,0x04,0x02,0x01,0x11,0x0E}, // 3
+    {0x02,0x06,0x0A,0x12,0x1F,0x02,0x02}, // 4
+    {0x1F,0x10,0x1E,0x01,0x01,0x11,0x0E}, // 5
+    {0x06,0x08,0x10,0x1E,0x11,0x11,0x0E}, // 6
+    {0x1F,0x01,0x02,0x04,0x08,0x08,0x08}, // 7
+    {0x0E,0x11,0x11,0x0E,0x11,0x11,0x0E}, // 8
+    {0x0E,0x11,0x11,0x0F,0x01,0x02,0x0C}, // 9
+    {0x00,0x04,0x00,0x00,0x00,0x04,0x00}, // :
+    {0x00,0x00,0x00,0x1F,0x00,0x00,0x00}, // -
+    {0x04,0x04,0x04,0x04,0x04,0x00,0x04}, // !
+    {0x10,0x08,0x04,0x02,0x04,0x08,0x10}, // >
+};
+
+static int glyphIndex(char ch) {
+    if (ch >= 'A' && ch <= 'Z') return ch - 'A';
+    if (ch >= '0' && ch <= '9') return 26 + (ch - '0');
+    switch (ch) {
+        case ':': return 36;
+        case '-': return 37;
+        case '!': return 38;
+        case '>': return 39;
+    }
+    return -1;
+}
+
+static void text(float x, float y, float s, const char *str, GXColor c) {
+    for (; *str; str++, x += 6 * s) {
+        int g = glyphIndex(*str);
+        if (g < 0) continue;
+        for (int row = 0; row < 7; row++)
+            for (int col = 0; col < 5; col++)
+                if (font[g][row] & (0x10 >> col))
+                    rect(x + col * s, y + row * s, s, s, c);
+    }
+}
+
+static float textWidth(const char *str, float s) { return strlen(str) * 6 * s - s; }
+static void textCenter(float y, float s, const char *str, GXColor c) {
+    text(320.0f - textWidth(str, s) / 2.0f, y, s, str, c);
+}
+
+// ------------------------------------------------------------------
+//  Juego
+// ------------------------------------------------------------------
+#define FL 70.0f    // campo: izquierda
+#define FR 570.0f   // derecha
+#define FT 110.0f   // arriba
+#define FB 410.0f   // abajo
+#define CX 320.0f
+#define CY 260.0f
+#define GT 210.0f   // arco: borde superior
+#define GB 310.0f   // arco: borde inferior
+#define GDEPTH 30.0f
+
+#define PLAYER_R 15.0f
+#define BALL_R 10.0f
+#define POST_R 6.0f
+#define ACCEL 0.5f
+#define PDAMP 0.90f
+#define BDAMP 0.992f
+#define KICK 7.0f
+#define WIN_SCORE 5
+
+typedef struct { float x, y, vx, vy, r, im; } Body;
+
+enum { ST_MENU, ST_PLAY, ST_GOAL, ST_END };
+
+static volatile bool running = true;
+static int state = ST_MENU, sel = 0, timer = 0;
+static Body ball, pl[4], post[4];
+static bool act[4];
+static int team[4];
+static int kickCool[4];
+static int score[2];
+
+static void onPower(void) { running = false; }
+static void onWpadPower(s32 chan) { (void)chan; running = false; }
+
+static int countConnected(void) {
+    int n = 0;
+    u32 type;
+    for (int i = 0; i < 4; i++)
+        if (WPAD_Probe(i, &type) == WPAD_ERR_NONE) n++;
+    return n;
+}
+
+static void resetPositions(void) {
+    int cnt[2] = { 0, 0 }, idx[2] = { 0, 0 };
+    for (int i = 0; i < 4; i++) if (act[i]) cnt[team[i]]++;
+    for (int i = 0; i < 4; i++) {
+        if (!act[i]) continue;
+        int t = team[i];
+        pl[i].x = (t == 0) ? CX - 140 : CX + 140;
+        pl[i].y = CY;
+        if (cnt[t] > 1) pl[i].y = CY + (idx[t] == 0 ? -55 : 55);
+        idx[t]++;
+        pl[i].vx = pl[i].vy = 0;
+        kickCool[i] = 0;
+    }
+    ball.x = CX; ball.y = CY; ball.vx = ball.vy = 0;
+}
+
+static void startMatch(void) {
+    u32 type;
+    for (int i = 0; i < 4; i++) {
+        act[i] = (WPAD_Probe(i, &type) == WPAD_ERR_NONE);
+        team[i] = i & 1; // 1 y 3 = rojo, 2 y 4 = azul
+        pl[i].r = PLAYER_R; pl[i].im = 1.0f;
+    }
+    ball.r = BALL_R; ball.im = 2.0f;
+    post[0] = (Body){ FL, GT, 0, 0, POST_R, 0 };
+    post[1] = (Body){ FL, GB, 0, 0, POST_R, 0 };
+    post[2] = (Body){ FR, GT, 0, 0, POST_R, 0 };
+    post[3] = (Body){ FR, GB, 0, 0, POST_R, 0 };
+    score[0] = score[1] = 0;
+    resetPositions();
+    state = ST_PLAY;
+}
+
+static void collide(Body *a, Body *b, float rest) {
+    float dx = b->x - a->x, dy = b->y - a->y;
+    float rs = a->r + b->r;
+    float d2 = dx * dx + dy * dy;
+    if (d2 >= rs * rs || d2 < 0.0001f) return;
+    float d = sqrtf(d2);
+    float nx = dx / d, ny = dy / d;
+    float tot = a->im + b->im;
+    if (tot <= 0) return;
+    float pen = rs - d;
+    a->x -= nx * pen * a->im / tot; a->y -= ny * pen * a->im / tot;
+    b->x += nx * pen * b->im / tot; b->y += ny * pen * b->im / tot;
+    float rv = (b->vx - a->vx) * nx + (b->vy - a->vy) * ny;
+    if (rv > 0) return;
+    float j = -(1.0f + rest) * rv / tot;
+    a->vx -= j * a->im * nx; a->vy -= j * a->im * ny;
+    b->vx += j * b->im * nx; b->vy += j * b->im * ny;
+}
+
+static void wallsBall(void) {
+    Body *b = &ball;
+    float r = b->r, rest = 0.8f;
+    bool mouth = (b->y > GT && b->y < GB);
+
+    if (b->x - r < FL) {
+        if (!mouth) { b->x = FL + r; if (b->vx < 0) b->vx = -b->vx * rest; }
+        else if (b->x - r < FL - GDEPTH) { b->x = FL - GDEPTH + r; if (b->vx < 0) b->vx = -b->vx * rest; }
+    }
+    if (b->x + r > FR) {
+        if (!mouth) { b->x = FR - r; if (b->vx > 0) b->vx = -b->vx * rest; }
+        else if (b->x + r > FR + GDEPTH) { b->x = FR + GDEPTH - r; if (b->vx > 0) b->vx = -b->vx * rest; }
+    }
+    float top = FT, bot = FB;
+    if (b->x < FL || b->x > FR) { top = GT; bot = GB; } // dentro del arco
+    if (b->y - r < top) { b->y = top + r; if (b->vy < 0) b->vy = -b->vy * rest; }
+    if (b->y + r > bot) { b->y = bot - r; if (b->vy > 0) b->vy = -b->vy * rest; }
+}
+
+static void wallsPlayer(Body *p) {
+    float r = p->r;
+    if (p->x - r < FL) { p->x = FL + r; if (p->vx < 0) p->vx = 0; }
+    if (p->x + r > FR) { p->x = FR - r; if (p->vx > 0) p->vx = 0; }
+    if (p->y - r < FT) { p->y = FT + r; if (p->vy < 0) p->vy = 0; }
+    if (p->y + r > FB) { p->y = FB - r; if (p->vy > 0) p->vy = 0; }
+}
+
+static void stepGame(void) {
+    // Entrada: Wiimote horizontal (1 y 2 a la derecha)
+    //   WPAD ARRIBA = izquierda | ABAJO = derecha | DERECHA = arriba | IZQUIERDA = abajo
+    for (int i = 0; i < 4; i++) {
+        if (!act[i]) continue;
+        u32 h = WPAD_ButtonsHeld(i);
+        float ax = ((h & WPAD_BUTTON_DOWN) ? 1.f : 0.f) - ((h & WPAD_BUTTON_UP) ? 1.f : 0.f);
+        float ay = ((h & WPAD_BUTTON_LEFT) ? 1.f : 0.f) - ((h & WPAD_BUTTON_RIGHT) ? 1.f : 0.f);
+        if (ax != 0 && ay != 0) { ax *= 0.7071f; ay *= 0.7071f; }
+        if (state == ST_PLAY) { pl[i].vx += ax * ACCEL; pl[i].vy += ay * ACCEL; }
+
+        if (kickCool[i] > 0) kickCool[i]--;
+        if ((h & (WPAD_BUTTON_A | WPAD_BUTTON_B | WPAD_BUTTON_1 | WPAD_BUTTON_2)) && kickCool[i] == 0) {
+            float dx = ball.x - pl[i].x, dy = ball.y - pl[i].y;
+            float d = sqrtf(dx * dx + dy * dy);
+            if (d < PLAYER_R + BALL_R + 5.0f && d > 0.001f) {
+                ball.vx += dx / d * KICK;
+                ball.vy += dy / d * KICK;
+                kickCool[i] = 12;
+            }
+        }
+        pl[i].vx *= PDAMP; pl[i].vy *= PDAMP;
+        pl[i].x += pl[i].vx; pl[i].y += pl[i].vy;
+    }
+    ball.vx *= BDAMP; ball.vy *= BDAMP;
+    ball.x += ball.vx; ball.y += ball.vy;
+
+    // Colisiones
+    for (int i = 0; i < 4; i++) {
+        if (!act[i]) continue;
+        collide(&pl[i], &ball, 0.5f);
+        for (int j = i + 1; j < 4; j++)
+            if (act[j]) collide(&pl[i], &pl[j], 0.5f);
+        for (int k = 0; k < 4; k++) collide(&post[k], &pl[i], 0.3f);
+        wallsPlayer(&pl[i]);
+    }
+    for (int k = 0; k < 4; k++) collide(&post[k], &ball, 0.8f);
+    wallsBall();
+
+    // Gol
+    if (state == ST_PLAY) {
+        int scorer = -1;
+        if (ball.x < FL - BALL_R) scorer = 1;       // entra al arco izquierdo (rojo) -> punto azul
+        else if (ball.x > FR + BALL_R) scorer = 0;  // entra al arco derecho (azul) -> punto rojo
+        if (scorer >= 0) { score[scorer]++; state = ST_GOAL; timer = 120; }
+    } else if (state == ST_GOAL) {
+        if (--timer <= 0) {
+            if (score[0] >= WIN_SCORE || score[1] >= WIN_SCORE) state = ST_END;
+            else { resetPositions(); state = ST_PLAY; }
+        }
+    }
+}
+
+// ------------------------------------------------------------------
+//  Dibujo de pantallas
+// ------------------------------------------------------------------
+static void drawField(void) {
+    // pasto con franjas
+    rect(FL - GDEPTH - 10, FT - 10, (FR - FL) + 2 * GDEPTH + 20, (FB - FT) + 20, C_BLACK);
+    rect(FL, FT, FR - FL, FB - FT, C_GREEN);
+    for (int i = 0; i < 5; i++)
+        if (i & 1) rect(FL + i * 100, FT, 100, FB - FT, C_GREEN2);
+    // arcos
+    rect(FL - GDEPTH, GT, GDEPTH, GB - GT, C_RED);
+    rect(FR, GT, GDEPTH, GB - GT, C_BLUE);
+    rect(FL - GDEPTH + 3, GT + 3, GDEPTH - 3, GB - GT - 6, C_GREEN);
+    rect(FR, GT + 3, GDEPTH - 3, GB - GT - 6, C_GREEN);
+    // lineas
+    rect(FL - 2, FT - 2, FR - FL + 4, 4, C_WHITE);
+    rect(FL - 2, FB - 2, FR - FL + 4, 4, C_WHITE);
+    rect(FL - 2, FT - 2, 4, GT - FT + 2, C_WHITE);
+    rect(FL - 2, GB, 4, FB - GB + 2, C_WHITE);
+    rect(FR - 2, FT - 2, 4, GT - FT + 2, C_WHITE);
+    rect(FR - 2, GB, 4, FB - GB + 2, C_WHITE);
+    rect(CX - 2, FT, 4, FB - FT, C_WHITE);
+    circle(CX, CY, 62, C_WHITE);
+    circle(CX, CY, 58, C_GREEN);
+    rect(CX - 2, FT, 4, FB - FT, C_WHITE);
+    // postes
+    for (int k = 0; k < 4; k++) circle(post[k].x, post[k].y, POST_R, C_YELLOW);
+}
+
+static void drawGame(void) {
+    drawField();
+    for (int i = 0; i < 4; i++) {
+        if (!act[i]) continue;
+        circle(pl[i].x, pl[i].y, PLAYER_R + 2, C_WHITE);
+        circle(pl[i].x, pl[i].y, PLAYER_R, team[i] == 0 ? C_RED : C_BLUE);
+        char n[2] = { (char)('1' + i), 0 };
+        text(pl[i].x - 5, pl[i].y - 7, 2, n, C_BLACK);
+    }
+    circle(ball.x, ball.y, BALL_R + 1.5f, C_BLACK);
+    circle(ball.x, ball.y, BALL_R, C_WHITE);
+
+    // Marcador
+    char s[16];
+    snprintf(s, sizeof(s), "%d - %d", score[0], score[1]);
+    textCenter(30, 6, s, C_WHITE);
+    text(FL, 38, 4, "ROJO", C_RED);
+    text(FR - textWidth("AZUL", 4), 38, 4, "AZUL", C_BLUE);
+    textCenter(440, 2, "HOME: MENU", C_GREY);
+
+    if (state == ST_GOAL) textCenter(190, 10, "GOL!", C_YELLOW);
+    if (state == ST_END) {
+        rect(120, 170, 400, 140, C_BLACK);
+        textCenter(190, 5, score[0] > score[1] ? "GANA ROJO" : "GANA AZUL",
+                   score[0] > score[1] ? C_RED : C_BLUE);
+        textCenter(260, 3, "PRESIONA A", C_WHITE);
+    }
+}
+
+static void drawMenu(void) {
+    // decoracion
+    circle(120, 120, 34, C_WHITE); circle(120, 120, 30, C_RED);
+    circle(520, 120, 34, C_WHITE); circle(520, 120, 30, C_BLUE);
+    textCenter(100, 9, "HAXBALL", C_WHITE);
+    textCenter(170, 3, "WII", C_YELLOW);
+
+    GXColor c0 = (sel == 0) ? C_YELLOW : C_WHITE;
+    GXColor c1 = (sel == 1) ? C_YELLOW : C_WHITE;
+    textCenter(240, 6, "JUGAR", c0);
+    textCenter(320, 6, "SALIR", c1);
+    float yy = (sel == 0) ? 240 : 320;
+    text(320 - textWidth("JUGAR", 6) / 2 - 60, yy, 6, ">", C_YELLOW);
+
+    char s[40];
+    snprintf(s, sizeof(s), "WIIMOTES CONECTADOS: %d", countConnected());
+    textCenter(410, 2, s, C_GREY);
+    textCenter(435, 2, "WIIMOTE HORIZONTAL  A: ELEGIR  HOME: SALIR", C_GREY);
+}
+
+// ------------------------------------------------------------------
+//  main
+// ------------------------------------------------------------------
+int main(void) {
+    initVideo();
+    WPAD_Init();
+    WPAD_SetDataFormat(WPAD_CHAN_ALL, WPAD_FMT_BTNS);
+    SYS_SetPowerCallback(onPower);
+    WPAD_SetPowerButtonCallback(onWpadPower);
+
+    while (running) {
+        WPAD_ScanPads();
+        u32 down = 0;
+        for (int i = 0; i < 4; i++) down |= WPAD_ButtonsDown(i);
+
+        if (state == ST_MENU) {
+            if (down & (WPAD_BUTTON_UP | WPAD_BUTTON_RIGHT)) sel = 0;
+            if (down & (WPAD_BUTTON_DOWN | WPAD_BUTTON_LEFT)) sel = 1;
+            if (down & (WPAD_BUTTON_A | WPAD_BUTTON_1 | WPAD_BUTTON_2)) {
+                if (sel == 0) startMatch(); else running = false;
+            }
+            if (down & WPAD_BUTTON_HOME) running = false;
+            drawMenu();
+        } else {
+            if (down & WPAD_BUTTON_HOME) state = ST_MENU;
+            else if (state == ST_END) {
+                if (down & WPAD_BUTTON_A) state = ST_MENU;
+            } else stepGame();
+            if (state != ST_MENU) drawGame(); else drawMenu();
+        }
+        present();
+    }
+    exit(0); // vuelve al Homebrew Channel
+    return 0;
+}

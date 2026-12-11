@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<app version="1">
+  <name>Haxball Wii</name>
+  <coder>Tu nombre</coder>
+  <version>1.0</version>
+  <release_date>20261205000000</release_date>
+  <short_description>Haxball local para Wii</short_description>
+  <long_description>Futbol estilo Haxball con multijugador local para hasta 4 Wiimotes. Sostén cada Wiimote en horizontal.</long_description>
+</app>

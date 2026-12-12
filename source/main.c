@@ -105,6 +105,13 @@ static const GXColor C_YELLOW = { 250, 215, 70, 255 };
 static const GXColor C_GREEN  = { 54, 105, 60, 255 };
 static const GXColor C_GREEN2 = { 62, 120, 68, 255 };
 static const GXColor C_GREY   = { 150, 150, 150, 255 };
+static const GXColor C_GRASS  = { 113, 140, 90, 255 };
+static const GXColor C_GRASS2 = { 122, 150, 98, 255 };
+static const GXColor C_OUT    = { 78, 98, 68, 255 };
+static const GXColor C_LINE   = { 199, 230, 189, 255 };
+static const GXColor C_NET    = { 70, 88, 62, 255 };
+static const GXColor C_NETLN  = { 120, 142, 108, 255 };
+static const GXColor C_HUD    = { 22, 28, 24, 255 };
 
 static void rect(float x, float y, float w, float h, GXColor c) {
     GX_Begin(GX_QUADS, GX_VTXFMT0, 4);
@@ -122,6 +129,20 @@ static void circle(float cx, float cy, float r, GXColor c) {
     for (int i = 0; i <= SEGS; i++) {
         float a = 2.0f * (float)M_PI * i / SEGS;
         GX_Position2f32(cx + cosf(a) * r, cy + sinf(a) * r);
+        GX_Color4u8(c.r, c.g, c.b, c.a);
+    }
+    GX_End();
+}
+
+#define RSEG 48
+static void ring(float cx, float cy, float r, float t, GXColor c) {
+    GX_Begin(GX_TRIANGLESTRIP, GX_VTXFMT0, 2 * (RSEG + 1));
+    for (int i = 0; i <= RSEG; i++) {
+        float a = 2.0f * (float)M_PI * i / RSEG;
+        float ca = cosf(a), sa = sinf(a);
+        GX_Position2f32(cx + ca * (r + t / 2), cy + sa * (r + t / 2));
+        GX_Color4u8(c.r, c.g, c.b, c.a);
+        GX_Position2f32(cx + ca * (r - t / 2), cy + sa * (r - t / 2));
         GX_Color4u8(c.r, c.g, c.b, c.a);
     }
     GX_End();
@@ -202,14 +223,14 @@ static void textCenter(float y, float s, const char *str, GXColor c) {
 // ------------------------------------------------------------------
 //  Juego
 // ------------------------------------------------------------------
-#define FL 70.0f    // campo: izquierda
-#define FR 570.0f   // derecha
-#define FT 110.0f   // arriba
-#define FB 410.0f   // abajo
+#define FL 45.0f    // campo: izquierda
+#define FR 595.0f   // derecha
+#define FT 88.0f    // arriba
+#define FB 438.0f   // abajo
 #define CX 320.0f
-#define CY 260.0f
-#define GT 210.0f   // arco: borde superior
-#define GB 310.0f   // arco: borde inferior
+#define CY 263.0f
+#define GT 203.0f   // arco: borde superior
+#define GB 323.0f   // arco: borde inferior
 #define GDEPTH 30.0f
 
 #define PLAYER_R 15.0f
@@ -250,7 +271,7 @@ static void resetPositions(void) {
     for (int i = 0; i < 4; i++) {
         if (!act[i]) continue;
         int t = team[i];
-        pl[i].x = (t == 0) ? CX - 140 : CX + 140;
+        pl[i].x = (t == 0) ? CX - 170 : CX + 170;
         pl[i].y = CY;
         if (cnt[t] > 1) pl[i].y = CY + (idx[t] == 0 ? -55 : 55);
         idx[t]++;
@@ -380,61 +401,96 @@ static void stepGame(void) {
 //  Dibujo de pantallas
 // ------------------------------------------------------------------
 static void drawField(void) {
-    // pasto con franjas
-    rect(FL - GDEPTH - 10, FT - 10, (FR - FL) + 2 * GDEPTH + 20, (FB - FT) + 20, C_BLACK);
-    rect(FL, FT, FR - FL, FB - FT, C_GREEN);
-    for (int i = 0; i < 5; i++)
-        if (i & 1) rect(FL + i * 100, FT, 100, FB - FT, C_GREEN2);
-    // arcos
-    rect(FL - GDEPTH, GT, GDEPTH, GB - GT, C_RED);
-    rect(FR, GT, GDEPTH, GB - GT, C_BLUE);
-    rect(FL - GDEPTH + 3, GT + 3, GDEPTH - 3, GB - GT - 6, C_GREEN);
-    rect(FR, GT + 3, GDEPTH - 3, GB - GT - 6, C_GREEN);
-    // lineas
-    rect(FL - 2, FT - 2, FR - FL + 4, 4, C_WHITE);
-    rect(FL - 2, FB - 2, FR - FL + 4, 4, C_WHITE);
-    rect(FL - 2, FT - 2, 4, GT - FT + 2, C_WHITE);
-    rect(FL - 2, GB, 4, FB - GB + 2, C_WHITE);
-    rect(FR - 2, FT - 2, 4, GT - FT + 2, C_WHITE);
-    rect(FR - 2, GB, 4, FB - GB + 2, C_WHITE);
-    rect(CX - 2, FT, 4, FB - FT, C_WHITE);
-    circle(CX, CY, 62, C_WHITE);
-    circle(CX, CY, 58, C_GREEN);
-    rect(CX - 2, FT, 4, FB - FT, C_WHITE);
+    // fondo exterior
+    rect(0, 0, 640, 480, C_OUT);
+
+    // pasto con franjas verticales
+    float sw = (FR - FL) / 10.0f;
+    for (int i = 0; i < 10; i++)
+        rect(FL + i * sw, FT, sw, FB - FT, (i & 1) ? C_GRASS2 : C_GRASS);
+
+    // redes de los arcos
+    rect(FL - GDEPTH, GT, GDEPTH, GB - GT, C_NET);
+    rect(FR, GT, GDEPTH, GB - GT, C_NET);
+    for (float x = 0; x < GDEPTH; x += 6) {
+        rect(FL - GDEPTH + x, GT, 1, GB - GT, C_NETLN);
+        rect(FR + x, GT, 1, GB - GT, C_NETLN);
+    }
+    for (float y = GT; y < GB; y += 6) {
+        rect(FL - GDEPTH, y, GDEPTH, 1, C_NETLN);
+        rect(FR, y, GDEPTH, 1, C_NETLN);
+    }
+    // contorno de los arcos
+    rect(FL - GDEPTH, GT - 1.5f, GDEPTH, 3, C_LINE);
+    rect(FL - GDEPTH, GB - 1.5f, GDEPTH, 3, C_LINE);
+    rect(FL - GDEPTH - 1.5f, GT - 1.5f, 3, GB - GT + 3, C_LINE);
+    rect(FR, GT - 1.5f, GDEPTH, 3, C_LINE);
+    rect(FR, GB - 1.5f, GDEPTH, 3, C_LINE);
+    rect(FR + GDEPTH - 1.5f, GT - 1.5f, 3, GB - GT + 3, C_LINE);
+
+    // lineas del campo
+    rect(FL - 1.5f, FT - 1.5f, FR - FL + 3, 3, C_LINE);
+    rect(FL - 1.5f, FB - 1.5f, FR - FL + 3, 3, C_LINE);
+    rect(FL - 1.5f, FT - 1.5f, 3, GT - FT + 1.5f, C_LINE);
+    rect(FL - 1.5f, GB, 3, FB - GB + 1.5f, C_LINE);
+    rect(FR - 1.5f, FT - 1.5f, 3, GT - FT + 1.5f, C_LINE);
+    rect(FR - 1.5f, GB, 3, FB - GB + 1.5f, C_LINE);
+
+    // linea de gol de cada equipo
+    rect(FL - 2, GT, 4, GB - GT, C_RED);
+    rect(FR - 2, GT, 4, GB - GT, C_BLUE);
+
+    // centro
+    rect(CX - 1.5f, FT, 3, FB - FT, C_LINE);
+    ring(CX, CY, 70, 3, C_LINE);
+    circle(CX, CY, 3.5f, C_LINE);
+
     // postes
-    for (int k = 0; k < 4; k++) circle(post[k].x, post[k].y, POST_R, C_YELLOW);
+    for (int k = 0; k < 4; k++) {
+        circle(post[k].x, post[k].y, POST_R + 1.5f, C_BLACK);
+        circle(post[k].x, post[k].y, POST_R, k < 2 ? C_RED : C_BLUE);
+        circle(post[k].x, post[k].y, 2.5f, C_WHITE);
+    }
 }
 
 static void drawGame(void) {
     drawField();
+
     for (int i = 0; i < 4; i++) {
         if (!act[i]) continue;
-        circle(pl[i].x, pl[i].y, PLAYER_R + 2, C_WHITE);
-        circle(pl[i].x, pl[i].y, PLAYER_R, team[i] == 0 ? C_RED : C_BLUE);
+        GXColor tc = (team[i] == 0) ? C_RED : C_BLUE;
+        if (kickCool[i] > 6) circle(pl[i].x, pl[i].y, PLAYER_R + 5, C_WHITE); // aro de patada
+        circle(pl[i].x, pl[i].y, PLAYER_R + 2, C_BLACK);
+        circle(pl[i].x, pl[i].y, PLAYER_R, tc);
         char n[2] = { (char)('1' + i), 0 };
         text(pl[i].x - 5, pl[i].y - 7, 2, n, C_BLACK);
     }
-    circle(ball.x, ball.y, BALL_R + 1.5f, C_BLACK);
+    circle(ball.x, ball.y, BALL_R + 2, C_BLACK);
     circle(ball.x, ball.y, BALL_R, C_WHITE);
 
-    // Marcador
+    // Marcador (barra superior)
+    rect(0, 0, 640, 68, C_HUD);
     char s[16];
     snprintf(s, sizeof(s), "%d - %d", score[0], score[1]);
-    textCenter(30, 6, s, C_WHITE);
-    text(FL, 38, 4, "ROJO", C_RED);
-    text(FR - textWidth("AZUL", 4), 38, 4, "AZUL", C_BLUE);
-    textCenter(440, 2, "HOME: MENU", C_GREY);
+    textCenter(14, 6, s, C_WHITE);
+    text(40, 22, 4, "ROJO", C_RED);
+    text(600 - textWidth("AZUL", 4), 22, 4, "AZUL", C_BLUE);
+    textCenter(452, 2, "HOME: MENU", C_LINE);
 
-    if (state == ST_GOAL) textCenter(190, 10, "GOL!", C_YELLOW);
+    if (state == ST_GOAL) {
+        textCenter(194, 10, "GOL!", C_BLACK);
+        textCenter(190, 10, "GOL!", C_YELLOW);
+    }
     if (state == ST_END) {
-        rect(120, 170, 400, 140, C_BLACK);
-        textCenter(190, 5, score[0] > score[1] ? "GANA ROJO" : "GANA AZUL",
+        rect(120, 190, 400, 140, C_HUD);
+        textCenter(210, 5, score[0] > score[1] ? "GANA ROJO" : "GANA AZUL",
                    score[0] > score[1] ? C_RED : C_BLUE);
-        textCenter(260, 3, "PRESIONA A", C_WHITE);
+        textCenter(280, 3, "PRESIONA A", C_WHITE);
     }
 }
 
 static void drawMenu(void) {
+    rect(0, 0, 640, 480, C_OUT);
     // decoracion
     circle(120, 120, 34, C_WHITE); circle(120, 120, 30, C_RED);
     circle(520, 120, 34, C_WHITE); circle(520, 120, 30, C_BLUE);

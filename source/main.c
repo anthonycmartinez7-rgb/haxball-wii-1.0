@@ -1,6 +1,6 @@
 // Haxball Wii - homebrew (libogc / GX)
 // Multijugador local con hasta 4 Wiimotes (sostenidas en horizontal).
-// Menu: JUGAR / SALIR
+// Menu: JUGAR / OPCIONES / SALIR
 
 #include <gccore.h>
 #include <wiiuse/wpad.h>
@@ -10,9 +10,6 @@
 #include <stdlib.h>
 #include <string.h>
 
-// ------------------------------------------------------------------
-//  Video / GX
-// ------------------------------------------------------------------
 #define DEFAULT_FIFO_SIZE (256 * 1024)
 
 static void step(const char *m) {
@@ -20,6 +17,9 @@ static void step(const char *m) {
     for (int i = 0; i < 90; i++) VIDEO_WaitVSync();
 }
 
+// ------------------------------------------------------------------
+//  Video / GX
+// ------------------------------------------------------------------
 static void *xfb[2] = { NULL, NULL };
 static int fb = 0;
 static GXRModeObj *rmode = NULL;
@@ -80,6 +80,9 @@ static void initVideo(void) {
     guMtxIdentity(mv);
     GX_LoadPosMtxImm(mv, GX_PNMTX0);
     GX_SetZMode(GX_FALSE, GX_ALWAYS, GX_FALSE);
+
+    // Transparencia (sombras, brillos)
+    GX_SetBlendMode(GX_BM_BLEND, GX_BL_SRCALPHA, GX_BL_INVSRCALPHA, GX_LO_CLEAR);
     step("3 - configuracion GX completa");
 }
 
@@ -94,7 +97,7 @@ static void present(void) {
 }
 
 // ------------------------------------------------------------------
-//  Primitivas de dibujo
+//  Colores y primitivas de dibujo
 // ------------------------------------------------------------------
 #define COL(r, g, b) ((GXColor){ r, g, b, 255 })
 static const GXColor C_WHITE  = { 245, 245, 245, 255 };
@@ -102,25 +105,31 @@ static const GXColor C_BLACK  = { 15, 15, 15, 255 };
 static const GXColor C_RED    = { 229, 86, 86, 255 };
 static const GXColor C_BLUE   = { 86, 137, 229, 255 };
 static const GXColor C_YELLOW = { 250, 215, 70, 255 };
-static const GXColor C_GREEN  = { 54, 105, 60, 255 };
-static const GXColor C_GREEN2 = { 62, 120, 68, 255 };
-static const GXColor C_GREY   = { 150, 150, 150, 255 };
+static const GXColor C_GREY   = { 160, 168, 160, 255 };
 static const GXColor C_GRASS  = { 113, 140, 90, 255 };
 static const GXColor C_GRASS2 = { 122, 150, 98, 255 };
-static const GXColor C_OUT    = { 78, 98, 68, 255 };
 static const GXColor C_LINE   = { 199, 230, 189, 255 };
-static const GXColor C_NET    = { 70, 88, 62, 255 };
-static const GXColor C_NETLN  = { 120, 142, 108, 255 };
-static const GXColor C_HUD    = { 22, 28, 24, 255 };
+static const GXColor C_NET    = { 66, 84, 58, 255 };
+static const GXColor C_NETLN  = { 118, 140, 106, 255 };
+static const GXColor C_SHADOW = { 0, 0, 0, 80 };
+static const GXColor C_GLOSS  = { 255, 255, 255, 14 };
 
-static void rect(float x, float y, float w, float h, GXColor c) {
+static u8 clamp8(float v) { return v < 0 ? 0 : (v > 255 ? 255 : (u8)v); }
+static GXColor shade(GXColor c, float k) {
+    GXColor r = { clamp8(c.r * k), clamp8(c.g * k), clamp8(c.b * k), c.a };
+    return r;
+}
+
+static void rectG(float x, float y, float w, float h, GXColor top, GXColor bot) {
     GX_Begin(GX_QUADS, GX_VTXFMT0, 4);
-    GX_Position2f32(x, y);         GX_Color4u8(c.r, c.g, c.b, c.a);
-    GX_Position2f32(x + w, y);     GX_Color4u8(c.r, c.g, c.b, c.a);
-    GX_Position2f32(x + w, y + h); GX_Color4u8(c.r, c.g, c.b, c.a);
-    GX_Position2f32(x, y + h);     GX_Color4u8(c.r, c.g, c.b, c.a);
+    GX_Position2f32(x, y);         GX_Color4u8(top.r, top.g, top.b, top.a);
+    GX_Position2f32(x + w, y);     GX_Color4u8(top.r, top.g, top.b, top.a);
+    GX_Position2f32(x + w, y + h); GX_Color4u8(bot.r, bot.g, bot.b, bot.a);
+    GX_Position2f32(x, y + h);     GX_Color4u8(bot.r, bot.g, bot.b, bot.a);
     GX_End();
 }
+
+static void rect(float x, float y, float w, float h, GXColor c) { rectG(x, y, w, h, c, c); }
 
 #define SEGS 28
 static void circle(float cx, float cy, float r, GXColor c) {
@@ -128,6 +137,30 @@ static void circle(float cx, float cy, float r, GXColor c) {
     GX_Position2f32(cx, cy); GX_Color4u8(c.r, c.g, c.b, c.a);
     for (int i = 0; i <= SEGS; i++) {
         float a = 2.0f * (float)M_PI * i / SEGS;
+        GX_Position2f32(cx + cosf(a) * r, cy + sinf(a) * r);
+        GX_Color4u8(c.r, c.g, c.b, c.a);
+    }
+    GX_End();
+}
+
+// Esfera con volumen: centro claro desplazado hacia arriba-izquierda, borde oscuro
+static void sphere(float cx, float cy, float r, GXColor light, GXColor dark) {
+    GX_Begin(GX_TRIANGLEFAN, GX_VTXFMT0, SEGS + 2);
+    GX_Position2f32(cx - r * 0.35f, cy - r * 0.35f);
+    GX_Color4u8(light.r, light.g, light.b, light.a);
+    for (int i = 0; i <= SEGS; i++) {
+        float a = 2.0f * (float)M_PI * i / SEGS;
+        GX_Position2f32(cx + cosf(a) * r, cy + sinf(a) * r);
+        GX_Color4u8(dark.r, dark.g, dark.b, dark.a);
+    }
+    GX_End();
+}
+
+static void ngon(float cx, float cy, float r, int n, GXColor c) {
+    GX_Begin(GX_TRIANGLEFAN, GX_VTXFMT0, n + 2);
+    GX_Position2f32(cx, cy); GX_Color4u8(c.r, c.g, c.b, c.a);
+    for (int i = 0; i <= n; i++) {
+        float a = 2.0f * (float)M_PI * i / n - (float)M_PI / 2;
         GX_Position2f32(cx + cosf(a) * r, cy + sinf(a) * r);
         GX_Color4u8(c.r, c.g, c.b, c.a);
     }
@@ -148,8 +181,8 @@ static void ring(float cx, float cy, float r, float t, GXColor c) {
     GX_End();
 }
 
-// Fuente 5x7: A-Z, 0-9, ':', '-', '!', '>'
-static const u8 font[40][7] = {
+// Fuente 5x7: A-Z, 0-9, ':', '-', '!', '>', '<'
+static const u8 font[41][7] = {
     {0x0E,0x11,0x11,0x1F,0x11,0x11,0x11}, // A
     {0x1E,0x11,0x11,0x1E,0x11,0x11,0x1E}, // B
     {0x0E,0x11,0x10,0x10,0x10,0x11,0x0E}, // C
@@ -190,6 +223,7 @@ static const u8 font[40][7] = {
     {0x00,0x00,0x00,0x1F,0x00,0x00,0x00}, // -
     {0x04,0x04,0x04,0x04,0x04,0x00,0x04}, // !
     {0x10,0x08,0x04,0x02,0x04,0x08,0x10}, // >
+    {0x01,0x02,0x04,0x08,0x04,0x02,0x01}, // <
 };
 
 static int glyphIndex(char ch) {
@@ -200,6 +234,7 @@ static int glyphIndex(char ch) {
         case '-': return 37;
         case '!': return 38;
         case '>': return 39;
+        case '<': return 40;
     }
     return -1;
 }
@@ -218,6 +253,13 @@ static void text(float x, float y, float s, const char *str, GXColor c) {
 static float textWidth(const char *str, float s) { return strlen(str) * 6 * s - s; }
 static void textCenter(float y, float s, const char *str, GXColor c) {
     text(320.0f - textWidth(str, s) / 2.0f, y, s, str, c);
+}
+static void textS(float x, float y, float s, const char *str, GXColor c) {
+    text(x + s * 0.5f, y + s * 0.5f, s, str, C_BLACK);
+    text(x, y, s, str, c);
+}
+static void textCenterS(float y, float s, const char *str, GXColor c) {
+    textS(320.0f - textWidth(str, s) / 2.0f, y, s, str, c);
 }
 
 // ------------------------------------------------------------------
@@ -240,19 +282,29 @@ static void textCenter(float y, float s, const char *str, GXColor c) {
 #define PDAMP 0.90f
 #define BDAMP 0.992f
 #define KICK 7.0f
-#define WIN_SCORE 5
 
 typedef struct { float x, y, vx, vy, r, im; } Body;
 
-enum { ST_MENU, ST_PLAY, ST_GOAL, ST_END };
+enum { ST_MENU, ST_OPT, ST_PLAY, ST_GOAL, ST_END };
 
 static volatile bool running = true;
-static int state = ST_MENU, sel = 0, timer = 0;
+static int state = ST_MENU, menuSel = 0, optSel = 0, timer = 0;
 static Body ball, pl[4], post[4];
 static bool act[4];
 static int team[4];
 static int kickCool[4];
 static int score[2];
+static int lastScorer = 0;
+
+// Opciones de partida
+static const int TIME_OPTS[5] = { 3, 4, 5, 6, 0 }; // minutos, 0 = sin tiempo
+static int timeIdx = 0;
+static int goalLimit = 5;                          // 1..10
+
+// Reloj
+static int remainMs = 0;
+static bool sudden = false;
+static u32 dtMs = 16;
 
 static void onPower(void) { running = false; }
 static void onWpadPower(s32 chan) { (void)chan; running = false; }
@@ -294,6 +346,8 @@ static void startMatch(void) {
     post[2] = (Body){ FR, GT, 0, 0, POST_R, 0 };
     post[3] = (Body){ FR, GB, 0, 0, POST_R, 0 };
     score[0] = score[1] = 0;
+    remainMs = TIME_OPTS[timeIdx] * 60000;
+    sudden = false;
     resetPositions();
     state = ST_PLAY;
 }
@@ -383,31 +437,51 @@ static void stepGame(void) {
     for (int k = 0; k < 4; k++) collide(&post[k], &ball, 0.8f);
     wallsBall();
 
-    // Gol
     if (state == ST_PLAY) {
+        // Gol
         int scorer = -1;
-        if (ball.x < FL - BALL_R) scorer = 1;       // entra al arco izquierdo (rojo) -> punto azul
-        else if (ball.x > FR + BALL_R) scorer = 0;  // entra al arco derecho (azul) -> punto rojo
-        if (scorer >= 0) { score[scorer]++; state = ST_GOAL; timer = 120; }
+        if (ball.x < FL - BALL_R) scorer = 1;       // arco izquierdo (rojo) -> punto azul
+        else if (ball.x > FR + BALL_R) scorer = 0;  // arco derecho (azul) -> punto rojo
+        if (scorer >= 0) {
+            score[scorer]++;
+            lastScorer = scorer;
+            state = ST_GOAL;
+            timer = 120;
+        } else if (TIME_OPTS[timeIdx] > 0 && !sudden) {
+            // Reloj de partido
+            remainMs -= (int)dtMs;
+            if (remainMs <= 0) {
+                remainMs = 0;
+                if (score[0] != score[1]) state = ST_END;
+                else sudden = true; // empate: muerte subita
+            }
+        }
     } else if (state == ST_GOAL) {
         if (--timer <= 0) {
-            if (score[0] >= WIN_SCORE || score[1] >= WIN_SCORE) state = ST_END;
+            if (sudden || score[0] >= goalLimit || score[1] >= goalLimit) state = ST_END;
             else { resetPositions(); state = ST_PLAY; }
         }
     }
 }
 
 // ------------------------------------------------------------------
-//  Dibujo de pantallas
+//  Dibujo: campo y partido
 // ------------------------------------------------------------------
 static void drawField(void) {
-    // fondo exterior
-    rect(0, 0, 640, 480, C_OUT);
+    // fondo exterior con degradado
+    rectG(0, 0, 640, 480, COL(66, 86, 60), COL(40, 56, 40));
 
-    // pasto con franjas verticales
+    // pasto: franjas con degradado y lineas de corte
     float sw = (FR - FL) / 10.0f;
-    for (int i = 0; i < 10; i++)
-        rect(FL + i * sw, FT, sw, FB - FT, (i & 1) ? C_GRASS2 : C_GRASS);
+    for (int i = 0; i < 10; i++) {
+        if (i & 1) rectG(FL + i * sw, FT, sw, FB - FT, COL(126, 154, 102), COL(108, 135, 86));
+        else       rectG(FL + i * sw, FT, sw, FB - FT, COL(116, 143, 92), COL(100, 126, 80));
+    }
+    for (float y = FT + 8; y < FB; y += 14) rect(FL, y, FR - FL, 1, C_GLOSS);
+
+    // sombra interior de los bordes
+    rectG(FL, FT, FR - FL, 16, (GXColor){ 0, 0, 0, 70 }, (GXColor){ 0, 0, 0, 0 });
+    rectG(FL, FB - 16, FR - FL, 16, (GXColor){ 0, 0, 0, 0 }, (GXColor){ 0, 0, 0, 70 });
 
     // redes de los arcos
     rect(FL - GDEPTH, GT, GDEPTH, GB - GT, C_NET);
@@ -447,67 +521,163 @@ static void drawField(void) {
 
     // postes
     for (int k = 0; k < 4; k++) {
+        GXColor tc = (k < 2) ? C_RED : C_BLUE;
+        circle(post[k].x + 1.5f, post[k].y + 3, POST_R + 1.5f, C_SHADOW);
         circle(post[k].x, post[k].y, POST_R + 1.5f, C_BLACK);
-        circle(post[k].x, post[k].y, POST_R, k < 2 ? C_RED : C_BLUE);
-        circle(post[k].x, post[k].y, 2.5f, C_WHITE);
+        sphere(post[k].x, post[k].y, POST_R, shade(tc, 1.4f), shade(tc, 0.7f));
     }
+}
+
+static void drawBall(void) {
+    circle(ball.x + 2, ball.y + 4, BALL_R + 2, C_SHADOW);
+    circle(ball.x, ball.y, BALL_R + 2, C_BLACK);
+    sphere(ball.x, ball.y, BALL_R, COL(255, 255, 255), COL(176, 180, 186));
+    ngon(ball.x, ball.y, 3.6f, 5, COL(45, 48, 54));
+}
+
+static void drawPlayer(int i) {
+    GXColor tc = (team[i] == 0) ? C_RED : C_BLUE;
+    float x = pl[i].x, y = pl[i].y;
+    circle(x + 2, y + 4, PLAYER_R + 2, C_SHADOW);
+    if (kickCool[i] > 6) ring(x, y, PLAYER_R + 7, 3, C_WHITE); // aro de patada
+    circle(x, y, PLAYER_R + 2, C_BLACK);
+    sphere(x, y, PLAYER_R, shade(tc, 1.35f), shade(tc, 0.72f));
+    char n[2] = { (char)('1' + i), 0 };
+    text(x - 5, y - 7, 2, n, C_BLACK);
+}
+
+static void drawHud(void) {
+    rectG(0, 0, 640, 68, COL(54, 62, 58), COL(18, 22, 20));
+    rect(0, 66, 640, 3, C_LINE);
+
+    // cajas de equipo
+    rect(28, 10, 194, 48, C_BLACK);
+    rectG(30, 12, 190, 44, shade(C_RED, 1.1f), shade(C_RED, 0.6f));
+    textS(30 + (190 - textWidth("ROJO", 4)) / 2, 22, 4, "ROJO", C_WHITE);
+    rect(418, 10, 194, 48, C_BLACK);
+    rectG(420, 12, 190, 44, shade(C_BLUE, 1.1f), shade(C_BLUE, 0.6f));
+    textS(420 + (190 - textWidth("AZUL", 4)) / 2, 22, 4, "AZUL", C_WHITE);
+
+    // marcador y reloj
+    char s[24];
+    snprintf(s, sizeof(s), "%d - %d", score[0], score[1]);
+    textCenterS(10, 4, s, C_WHITE);
+    if (sudden) {
+        textCenterS(46, 2, "MUERTE SUBITA", C_YELLOW);
+    } else if (TIME_OPTS[timeIdx] > 0) {
+        int sec = (remainMs + 999) / 1000;
+        snprintf(s, sizeof(s), "%d:%02d", sec / 60, sec % 60);
+        textCenterS(46, 2, s, (sec <= 10) ? C_RED : C_WHITE);
+    } else {
+        textCenterS(46, 2, "SIN TIEMPO", C_GREY);
+    }
+
+    // pie
+    snprintf(s, sizeof(s), "META: %d GOLES", goalLimit);
+    textS(FL, 452, 2, s, C_LINE);
+    textS(FR - textWidth("HOME: MENU", 2), 452, 2, "HOME: MENU", C_LINE);
+}
+
+static void drawWinner(void) {
+    bool red = score[0] > score[1];
+    GXColor tc = red ? C_RED : C_BLUE;
+    rect(100, 108, 440, 296, C_LINE);
+    rectG(104, 112, 432, 288, COL(40, 48, 44), COL(14, 18, 16));
+    rect(104, 112, 432, 6, tc);
+    rect(104, 394, 432, 6, tc);
+
+    textCenterS(128, 8, "GANA", C_WHITE);
+    textCenterS(196, 15, red ? "ROJO" : "AZUL", tc);
+    char s[16];
+    snprintf(s, sizeof(s), "%d - %d", score[0], score[1]);
+    textCenterS(314, 5, s, C_WHITE);
+    textCenterS(362, 3, "PRESIONA A", C_YELLOW);
 }
 
 static void drawGame(void) {
     drawField();
-
-    for (int i = 0; i < 4; i++) {
-        if (!act[i]) continue;
-        GXColor tc = (team[i] == 0) ? C_RED : C_BLUE;
-        if (kickCool[i] > 6) circle(pl[i].x, pl[i].y, PLAYER_R + 5, C_WHITE); // aro de patada
-        circle(pl[i].x, pl[i].y, PLAYER_R + 2, C_BLACK);
-        circle(pl[i].x, pl[i].y, PLAYER_R, tc);
-        char n[2] = { (char)('1' + i), 0 };
-        text(pl[i].x - 5, pl[i].y - 7, 2, n, C_BLACK);
-    }
-    circle(ball.x, ball.y, BALL_R + 2, C_BLACK);
-    circle(ball.x, ball.y, BALL_R, C_WHITE);
-
-    // Marcador (barra superior)
-    rect(0, 0, 640, 68, C_HUD);
-    char s[16];
-    snprintf(s, sizeof(s), "%d - %d", score[0], score[1]);
-    textCenter(14, 6, s, C_WHITE);
-    text(40, 22, 4, "ROJO", C_RED);
-    text(600 - textWidth("AZUL", 4), 22, 4, "AZUL", C_BLUE);
-    textCenter(452, 2, "HOME: MENU", C_LINE);
+    drawBall();
+    for (int i = 0; i < 4; i++)
+        if (act[i]) drawPlayer(i);
+    drawHud();
 
     if (state == ST_GOAL) {
-        textCenter(194, 10, "GOL!", C_BLACK);
-        textCenter(190, 10, "GOL!", C_YELLOW);
+        textCenterS(200, 12, "GOL!", lastScorer == 0 ? C_RED : C_BLUE);
     }
-    if (state == ST_END) {
-        rect(120, 190, 400, 140, C_HUD);
-        textCenter(210, 5, score[0] > score[1] ? "GANA ROJO" : "GANA AZUL",
-                   score[0] > score[1] ? C_RED : C_BLUE);
-        textCenter(280, 3, "PRESIONA A", C_WHITE);
-    }
+    if (state == ST_END) drawWinner();
+}
+
+// ------------------------------------------------------------------
+//  Dibujo: menus
+// ------------------------------------------------------------------
+static void menuBackground(void) {
+    rectG(0, 0, 640, 480, COL(74, 96, 66), COL(34, 48, 36));
+    ring(320, 300, 190, 5, (GXColor){ 199, 230, 189, 30 });
+    rect(0, 298, 640, 4, (GXColor){ 199, 230, 189, 30 });
+    ring(320, 300, 8, 8, (GXColor){ 199, 230, 189, 30 });
+}
+
+static void button(float y, const char *label, bool selected) {
+    float x = 170, w = 300, h = 58;
+    if (selected) rect(x - 5, y - 5, w + 10, h + 10, C_YELLOW);
+    else rect(x - 3, y - 3, w + 6, h + 6, C_BLACK);
+    rectG(x, y, w, h, selected ? COL(255, 224, 96) : COL(78, 94, 84),
+                       selected ? COL(214, 168, 36) : COL(36, 44, 40));
+    if (selected) textCenter(y + 15, 4, label, C_BLACK);
+    else textCenterS(y + 15, 4, label, C_WHITE);
 }
 
 static void drawMenu(void) {
-    rect(0, 0, 640, 480, C_OUT);
-    // decoracion
-    circle(120, 120, 34, C_WHITE); circle(120, 120, 30, C_RED);
-    circle(520, 120, 34, C_WHITE); circle(520, 120, 30, C_BLUE);
-    textCenter(100, 9, "HAXBALL", C_WHITE);
-    textCenter(170, 3, "WII", C_YELLOW);
+    menuBackground();
+    // pelotas decorativas
+    for (int k = 0; k < 2; k++) {
+        float x = k ? 570 : 70;
+        GXColor tc = k ? C_BLUE : C_RED;
+        circle(x + 3, 105, 34, C_SHADOW);
+        circle(x, 100, 32, C_BLACK);
+        sphere(x, 100, 29, shade(tc, 1.4f), shade(tc, 0.7f));
+    }
+    textCenterS(66, 9, "HAXBALL", C_WHITE);
+    textCenterS(140, 3, "WII", C_YELLOW);
 
-    GXColor c0 = (sel == 0) ? C_YELLOW : C_WHITE;
-    GXColor c1 = (sel == 1) ? C_YELLOW : C_WHITE;
-    textCenter(240, 6, "JUGAR", c0);
-    textCenter(320, 6, "SALIR", c1);
-    float yy = (sel == 0) ? 240 : 320;
-    text(320 - textWidth("JUGAR", 6) / 2 - 60, yy, 6, ">", C_YELLOW);
+    button(205, "JUGAR", menuSel == 0);
+    button(275, "OPCIONES", menuSel == 1);
+    button(345, "SALIR", menuSel == 2);
 
     char s[40];
     snprintf(s, sizeof(s), "WIIMOTES CONECTADOS: %d", countConnected());
-    textCenter(410, 2, s, C_GREY);
-    textCenter(435, 2, "WIIMOTE HORIZONTAL  A: ELEGIR  HOME: SALIR", C_GREY);
+    textCenterS(425, 2, s, C_LINE);
+    textCenterS(450, 2, "WIIMOTE HORIZONTAL  A: ELEGIR  HOME: SALIR", C_GREY);
+}
+
+static void optionRow(float y, const char *label, const char *value, bool selected) {
+    if (selected) rect(56, y - 4, 528, 68, C_YELLOW);
+    else rect(58, y - 2, 524, 64, C_BLACK);
+    rectG(60, y, 520, 60, selected ? COL(96, 112, 100) : COL(58, 72, 64),
+                          selected ? COL(46, 58, 50) : COL(30, 38, 34));
+    textS(84, y + 16, 4, label, C_WHITE);
+    char v[40];
+    snprintf(v, sizeof(v), "< %s >", value);
+    textS(560 - textWidth(v, 3), y + 20, 3, v, selected ? C_YELLOW : C_WHITE);
+}
+
+static void drawOptions(void) {
+    menuBackground();
+    textCenterS(36, 7, "OPCIONES", C_WHITE);
+
+    char t[24], g[8];
+    if (TIME_OPTS[timeIdx] > 0) snprintf(t, sizeof(t), "%d:00", TIME_OPTS[timeIdx]);
+    else snprintf(t, sizeof(t), "SIN TIEMPO");
+    snprintf(g, sizeof(g), "%d", goalLimit);
+
+    optionRow(130, "TIEMPO", t, optSel == 0);
+    optionRow(210, "GOLES", g, optSel == 1);
+
+    textCenterS(292, 2, "GANA QUIEN LLEGUE PRIMERO A ESOS GOLES", C_LINE);
+    textCenterS(314, 2, "SI SE ACABA EL TIEMPO EMPATADOS: MUERTE SUBITA", C_LINE);
+
+    button(350, "VOLVER", optSel == 2);
+    textCenterS(440, 2, "ARRIBA ABAJO: MOVER  A: SIGUIENTE  B: ANTERIOR", C_GREY);
 }
 
 // ------------------------------------------------------------------
@@ -523,9 +693,10 @@ int main(void) {
     SYS_SetPowerCallback(onPower);
     WPAD_SetPowerButtonCallback(onWpadPower);
     step("6 - callbacks de apagado listos");
-    step("7 - dibujando el menu del juego...");
+    step("7 - iniciando el juego...");
 
     int frames = 0;
+    u64 lastT = gettime();
     while (running) {
         WPAD_ScanPads();
         u32 down = 0;
@@ -533,20 +704,42 @@ int main(void) {
         if (++frames > 60)
             for (int i = 0; i < 4; i++) down |= WPAD_ButtonsDown(i);
 
+        u64 now = gettime();
+        dtMs = ticks_to_millisecs(now - lastT);
+        if (dtMs > 100) dtMs = 100;
+        lastT = now;
+
         if (state == ST_MENU) {
-            if (down & (WPAD_BUTTON_UP | WPAD_BUTTON_RIGHT)) sel = 0;
-            if (down & (WPAD_BUTTON_DOWN | WPAD_BUTTON_LEFT)) sel = 1;
+            if ((down & (WPAD_BUTTON_UP | WPAD_BUTTON_RIGHT)) && menuSel > 0) menuSel--;
+            if ((down & (WPAD_BUTTON_DOWN | WPAD_BUTTON_LEFT)) && menuSel < 2) menuSel++;
             if (down & (WPAD_BUTTON_A | WPAD_BUTTON_1 | WPAD_BUTTON_2)) {
-                if (sel == 0) startMatch(); else running = false;
+                if (menuSel == 0) startMatch();
+                else if (menuSel == 1) { state = ST_OPT; optSel = 0; }
+                else running = false;
             }
             if (down & WPAD_BUTTON_HOME) running = false;
-            drawMenu();
+            if (state == ST_MENU) drawMenu(); else if (state == ST_OPT) drawOptions(); else drawGame();
+        } else if (state == ST_OPT) {
+            if ((down & (WPAD_BUTTON_UP | WPAD_BUTTON_RIGHT)) && optSel > 0) optSel--;
+            if ((down & (WPAD_BUTTON_DOWN | WPAD_BUTTON_LEFT)) && optSel < 2) optSel++;
+            if (down & (WPAD_BUTTON_A | WPAD_BUTTON_2)) {
+                if (optSel == 0) timeIdx = (timeIdx + 1) % 5;
+                else if (optSel == 1) goalLimit = goalLimit % 10 + 1;
+                else state = ST_MENU;
+            }
+            if (down & (WPAD_BUTTON_B | WPAD_BUTTON_1)) {
+                if (optSel == 0) timeIdx = (timeIdx + 4) % 5;
+                else if (optSel == 1) goalLimit = (goalLimit + 8) % 10 + 1;
+                else state = ST_MENU;
+            }
+            if (down & WPAD_BUTTON_HOME) state = ST_MENU;
+            if (state == ST_OPT) drawOptions(); else drawMenu();
         } else {
             if (down & WPAD_BUTTON_HOME) state = ST_MENU;
             else if (state == ST_END) {
                 if (down & WPAD_BUTTON_A) state = ST_MENU;
             } else stepGame();
-            if (state != ST_MENU) drawGame(); else drawMenu();
+            if (state == ST_MENU) drawMenu(); else drawGame();
         }
         present();
     }

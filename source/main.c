@@ -13,9 +13,17 @@
 
 #define DEFAULT_FIFO_SIZE (256 * 1024)
 
+// 1 = mostrar mensajes de arranque (solo para diagnosticar), 0 = ocultos
+#define DEBUG_ARRANQUE 0
+
 static void step(const char *m) {
+#if DEBUG_ARRANQUE
     printf("%s\n", m);
     for (int i = 0; i < 90; i++) VIDEO_WaitVSync();
+#else
+    (void)m;
+    for (int i = 0; i < 15; i++) VIDEO_WaitVSync(); // pausa corta, sin texto
+#endif
 }
 
 // ------------------------------------------------------------------
@@ -155,11 +163,11 @@ static void sphere(float cx, float cy, float r, GXColor light, GXColor dark) {
     GX_End();
 }
 
-static void ngon(float cx, float cy, float r, int n, GXColor c) {
+static void ngon(float cx, float cy, float r, int n, GXColor c, float rot) {
     GX_Begin(GX_TRIANGLEFAN, GX_VTXFMT0, n + 2);
     GX_Position2f32(cx, cy); GX_Color4u8(c.r, c.g, c.b, c.a);
     for (int i = 0; i <= n; i++) {
-        float a = 2.0f * (float)M_PI * i / n - (float)M_PI / 2;
+        float a = 2.0f * (float)M_PI * i / n - (float)M_PI / 2 + rot;
         GX_Position2f32(cx + cosf(a) * r, cy + sinf(a) * r);
         GX_Color4u8(c.r, c.g, c.b, c.a);
     }
@@ -264,23 +272,52 @@ static void textCenterS(float y, float s, const char *str, GXColor c) {
 // ------------------------------------------------------------------
 //  Juego
 // ------------------------------------------------------------------
-#define FL 45.0f    // campo: izquierda
-#define FR 595.0f   // derecha
-#define FT 88.0f    // arriba
-#define FB 438.0f   // abajo
-#define CX 320.0f
-#define CY 263.0f
-#define GT 203.0f   // arco: borde superior
-#define GB 323.0f   // arco: borde inferior
-#define GDEPTH 30.0f
+typedef struct {
+    const char *name;
+    float fl, fr, ft, fb;       // limites del campo
+    float gh, depth;            // mitad de la abertura del arco y profundidad
+    GXColor grass, bgTop, bgBot, line;
+    float accel, pdamp, bdamp;  // fisica propia de cada cancha
+    int nObs;
+    float obs[4][3];            // obstaculos: dx, dy, radio (respecto al centro)
+} Field;
 
-#define PLAYER_R 15.0f
-#define BALL_R 10.0f
-#define POST_R 6.0f
-#define ACCEL 0.5f
-#define PDAMP 0.90f
-#define BDAMP 0.992f
+#define NFIELDS 5
+static const Field FIELDS[NFIELDS] = {
+    { "CLASICA", 45, 595, 88, 438, 60, 30,
+      { 113, 140, 90, 255 }, { 66, 86, 60, 255 }, { 40, 56, 40, 255 }, { 199, 230, 189, 255 },
+      0.5f, 0.90f, 0.992f, 0, { { 0, 0, 0 } } },
+    { "GRANDE", 36, 604, 78, 446, 68, 24,
+      { 104, 134, 86, 255 }, { 58, 80, 56, 255 }, { 34, 50, 36, 255 }, { 199, 230, 189, 255 },
+      0.5f, 0.90f, 0.992f, 0, { { 0, 0, 0 } } },
+    { "PEQUENA", 130, 510, 128, 388, 45, 30,
+      { 120, 146, 96, 255 }, { 70, 90, 62, 255 }, { 42, 58, 42, 255 }, { 199, 230, 189, 255 },
+      0.5f, 0.90f, 0.992f, 0, { { 0, 0, 0 } } },
+    { "HIELO", 45, 595, 88, 438, 60, 30,
+      { 168, 200, 224, 255 }, { 96, 118, 140, 255 }, { 52, 66, 84, 255 }, { 240, 248, 255, 255 },
+      0.2f, 0.965f, 0.9985f, 0, { { 0, 0, 0 } } },
+    { "OBSTACULOS", 45, 595, 88, 438, 60, 30,
+      { 108, 134, 96, 255 }, { 62, 82, 62, 255 }, { 38, 52, 40, 255 }, { 199, 230, 189, 255 },
+      0.5f, 0.90f, 0.992f, 4,
+      { { -130, 0, 18 }, { 130, 0, 18 }, { 0, -100, 16 }, { 0, 100, 16 } } },
+};
+static const Field *cur = &FIELDS[0];
+
+#define FL (cur->fl)
+#define FR (cur->fr)
+#define FT (cur->ft)
+#define FB (cur->fb)
+#define CX ((cur->fl + cur->fr) * 0.5f)
+#define CY ((cur->ft + cur->fb) * 0.5f)
+#define GT (CY - cur->gh)
+#define GB (CY + cur->gh)
+#define GDEPTH (cur->depth)
+
+#define PLAYER_R 11.0f
+#define BALL_R 9.0f
+#define POST_R 5.0f
 #define KICK 7.0f
+#define POWER_MULT 1.7f
 
 typedef struct { float x, y, vx, vy, r, im; } Body;
 
@@ -288,17 +325,22 @@ enum { ST_MENU, ST_OPT, ST_PLAY, ST_GOAL, ST_END };
 
 static volatile bool running = true;
 static int state = ST_MENU, menuSel = 0, optSel = 0, timer = 0;
-static Body ball, pl[4], post[4];
+static Body ball, pl[4], post[4], obs[4];
+static int nObs = 0;
 static bool act[4];
 static int team[4];
 static int kickCool[4];
 static int score[2];
 static int lastScorer = 0;
+static float ballSpin = 0, ballAng = 0;
 
 // Opciones de partida
 static const int TIME_OPTS[5] = { 3, 4, 5, 6, 0 }; // minutos, 0 = sin tiempo
+static int fieldIdx = 0;
 static int timeIdx = 0;
 static int goalLimit = 5;                          // 1..10
+static bool powerOn = false;                       // tiro potente
+static bool curveOn = false;                       // tiro curvo
 
 // Reloj
 static int remainMs = 0;
@@ -318,22 +360,25 @@ static int countConnected(void) {
 
 static void resetPositions(void) {
     int cnt[2] = { 0, 0 }, idx[2] = { 0, 0 };
+    float off = (FR - FL) * 0.31f;
     for (int i = 0; i < 4; i++) if (act[i]) cnt[team[i]]++;
     for (int i = 0; i < 4; i++) {
         if (!act[i]) continue;
         int t = team[i];
-        pl[i].x = (t == 0) ? CX - 170 : CX + 170;
+        pl[i].x = (t == 0) ? CX - off : CX + off;
         pl[i].y = CY;
-        if (cnt[t] > 1) pl[i].y = CY + (idx[t] == 0 ? -55 : 55);
+        if (cnt[t] > 1) pl[i].y = CY + (idx[t] == 0 ? -45 : 45);
         idx[t]++;
         pl[i].vx = pl[i].vy = 0;
         kickCool[i] = 0;
     }
     ball.x = CX; ball.y = CY; ball.vx = ball.vy = 0;
+    ballSpin = 0;
 }
 
 static void startMatch(void) {
     u32 type;
+    cur = &FIELDS[fieldIdx];
     for (int i = 0; i < 4; i++) {
         act[i] = (WPAD_Probe(i, &type) == WPAD_ERR_NONE);
         team[i] = i & 1; // 1 y 3 = rojo, 2 y 4 = azul
@@ -344,6 +389,9 @@ static void startMatch(void) {
     post[1] = (Body){ FL, GB, 0, 0, POST_R, 0 };
     post[2] = (Body){ FR, GT, 0, 0, POST_R, 0 };
     post[3] = (Body){ FR, GB, 0, 0, POST_R, 0 };
+    nObs = cur->nObs;
+    for (int k = 0; k < nObs; k++)
+        obs[k] = (Body){ CX + cur->obs[k][0], CY + cur->obs[k][1], 0, 0, cur->obs[k][2], 0 };
     score[0] = score[1] = 0;
     remainMs = TIME_OPTS[timeIdx] * 60000;
     sudden = false;
@@ -370,6 +418,7 @@ static void collide(Body *a, Body *b, float rest) {
     b->vx += j * b->im * nx; b->vy += j * b->im * ny;
 }
 
+// El balon NO puede salir de la cancha (solo entra a los arcos)
 static void wallsBall(void) {
     Body *b = &ball;
     float r = b->r, rest = 0.8f;
@@ -389,12 +438,14 @@ static void wallsBall(void) {
     if (b->y + r > bot) { b->y = bot - r; if (b->vy > 0) b->vy = -b->vy * rest; }
 }
 
+// Los jugadores SI pueden salir de la cancha: solo los frena el borde de la pantalla
 static void wallsPlayer(Body *p) {
     float r = p->r;
-    if (p->x - r < FL) { p->x = FL + r; if (p->vx < 0) p->vx = 0; }
-    if (p->x + r > FR) { p->x = FR - r; if (p->vx > 0) p->vx = 0; }
-    if (p->y - r < FT) { p->y = FT + r; if (p->vy < 0) p->vy = 0; }
-    if (p->y + r > FB) { p->y = FB - r; if (p->vy > 0) p->vy = 0; }
+    float minX = r + 4, maxX = 636 - r, minY = 72 + r, maxY = 476 - r;
+    if (p->x < minX) { p->x = minX; if (p->vx < 0) p->vx = 0; }
+    if (p->x > maxX) { p->x = maxX; if (p->vx > 0) p->vx = 0; }
+    if (p->y < minY) { p->y = minY; if (p->vy < 0) p->vy = 0; }
+    if (p->y > maxY) { p->y = maxY; if (p->vy > 0) p->vy = 0; }
 }
 
 static void stepGame(void) {
@@ -406,35 +457,70 @@ static void stepGame(void) {
         float ax = ((h & WPAD_BUTTON_DOWN) ? 1.f : 0.f) - ((h & WPAD_BUTTON_UP) ? 1.f : 0.f);
         float ay = ((h & WPAD_BUTTON_LEFT) ? 1.f : 0.f) - ((h & WPAD_BUTTON_RIGHT) ? 1.f : 0.f);
         if (ax != 0 && ay != 0) { ax *= 0.7071f; ay *= 0.7071f; }
-        if (state == ST_PLAY) { pl[i].vx += ax * ACCEL; pl[i].vy += ay * ACCEL; }
+        if (state == ST_PLAY) { pl[i].vx += ax * cur->accel; pl[i].vy += ay * cur->accel; }
 
+        // Patada: funciona mientras el jugador esta en contacto con el balon
+        // y se repite si mantiene el boton pulsado.
         if (kickCool[i] > 0) kickCool[i]--;
         if ((h & (WPAD_BUTTON_A | WPAD_BUTTON_B | WPAD_BUTTON_1 | WPAD_BUTTON_2)) && kickCool[i] == 0) {
             float dx = ball.x - pl[i].x, dy = ball.y - pl[i].y;
             float d = sqrtf(dx * dx + dy * dy);
             if (d < PLAYER_R + BALL_R + 5.0f && d > 0.001f) {
-                ball.vx += dx / d * KICK;
-                ball.vy += dy / d * KICK;
-                kickCool[i] = 12;
+                float nx = dx / d, ny = dy / d;
+                float power = KICK * (powerOn ? POWER_MULT : 1.0f);
+                ball.vx += nx * power;
+                ball.vy += ny * power;
+                if (curveOn) {
+                    // efecto segun el movimiento lateral del jugador al patear
+                    float lat = pl[i].vx * (-ny) + pl[i].vy * nx;
+                    float sp = lat * 0.012f;
+                    if (fabsf(sp) < 0.02f) sp = (sp < 0) ? -0.02f : 0.02f;
+                    if (sp > 0.05f) sp = 0.05f;
+                    if (sp < -0.05f) sp = -0.05f;
+                    ballSpin = sp;
+                } else {
+                    ballSpin = 0;
+                }
+                kickCool[i] = 10;
             }
         }
-        pl[i].vx *= PDAMP; pl[i].vy *= PDAMP;
-        pl[i].x += pl[i].vx; pl[i].y += pl[i].vy;
+        pl[i].vx *= cur->pdamp; pl[i].vy *= cur->pdamp;
     }
-    ball.vx *= BDAMP; ball.vy *= BDAMP;
-    ball.x += ball.vx; ball.y += ball.vy;
+    ball.vx *= cur->bdamp; ball.vy *= cur->bdamp;
 
-    // Colisiones
-    for (int i = 0; i < 4; i++) {
-        if (!act[i]) continue;
-        collide(&pl[i], &ball, 0.5f);
-        for (int j = i + 1; j < 4; j++)
-            if (act[j]) collide(&pl[i], &pl[j], 0.5f);
-        for (int k = 0; k < 4; k++) collide(&post[k], &pl[i], 0.3f);
-        wallsPlayer(&pl[i]);
+    // Efecto (curva): gira la direccion de la pelota poco a poco
+    if (fabsf(ballSpin) > 0.0004f) {
+        float c = cosf(ballSpin), s = sinf(ballSpin);
+        float nvx = ball.vx * c - ball.vy * s;
+        float nvy = ball.vx * s + ball.vy * c;
+        ball.vx = nvx; ball.vy = nvy;
+        ballSpin *= 0.985f;
+    } else {
+        ballSpin = 0;
     }
-    for (int k = 0; k < 4; k++) collide(&post[k], &ball, 0.8f);
-    wallsBall();
+    ballAng += ball.vx * 0.04f + ballSpin * 4.0f;
+
+    // Dos sub-pasos por cuadro para que la pelota rapida no atraviese nada
+    for (int sub = 0; sub < 2; sub++) {
+        for (int i = 0; i < 4; i++) {
+            if (!act[i]) continue;
+            pl[i].x += pl[i].vx * 0.5f; pl[i].y += pl[i].vy * 0.5f;
+        }
+        ball.x += ball.vx * 0.5f; ball.y += ball.vy * 0.5f;
+
+        for (int i = 0; i < 4; i++) {
+            if (!act[i]) continue;
+            collide(&pl[i], &ball, 0.5f);
+            for (int j = i + 1; j < 4; j++)
+                if (act[j]) collide(&pl[i], &pl[j], 0.5f);
+            for (int k = 0; k < 4; k++) collide(&post[k], &pl[i], 0.3f);
+            for (int k = 0; k < nObs; k++) collide(&obs[k], &pl[i], 0.2f);
+            wallsPlayer(&pl[i]);
+        }
+        for (int k = 0; k < 4; k++) collide(&post[k], &ball, 0.8f);
+        for (int k = 0; k < nObs; k++) collide(&obs[k], &ball, 0.9f);
+        wallsBall();
+    }
 
     if (state == ST_PLAY) {
         // Gol
@@ -467,14 +553,18 @@ static void stepGame(void) {
 //  Dibujo: campo y partido
 // ------------------------------------------------------------------
 static void drawField(void) {
+    GXColor line = cur->line;
+    GXColor netFill = shade(cur->bgBot, 1.15f);
+    GXColor netLine = shade(cur->grass, 0.98f);
+
     // fondo exterior con degradado
-    rectG(0, 0, 640, 480, COL(66, 86, 60), COL(40, 56, 40));
+    rectG(0, 0, 640, 480, cur->bgTop, cur->bgBot);
 
     // pasto: franjas con degradado y lineas de corte
     float sw = (FR - FL) / 10.0f;
     for (int i = 0; i < 10; i++) {
-        if (i & 1) rectG(FL + i * sw, FT, sw, FB - FT, COL(126, 154, 102), COL(108, 135, 86));
-        else       rectG(FL + i * sw, FT, sw, FB - FT, COL(116, 143, 92), COL(100, 126, 80));
+        if (i & 1) rectG(FL + i * sw, FT, sw, FB - FT, shade(cur->grass, 1.11f), shade(cur->grass, 0.95f));
+        else       rectG(FL + i * sw, FT, sw, FB - FT, shade(cur->grass, 1.03f), shade(cur->grass, 0.89f));
     }
     for (float y = FT + 8; y < FB; y += 14) rect(FL, y, FR - FL, 1, C_GLOSS);
 
@@ -483,40 +573,47 @@ static void drawField(void) {
     rectG(FL, FB - 16, FR - FL, 16, (GXColor){ 0, 0, 0, 0 }, (GXColor){ 0, 0, 0, 70 });
 
     // redes de los arcos
-    rect(FL - GDEPTH, GT, GDEPTH, GB - GT, C_NET);
-    rect(FR, GT, GDEPTH, GB - GT, C_NET);
+    rect(FL - GDEPTH, GT, GDEPTH, GB - GT, netFill);
+    rect(FR, GT, GDEPTH, GB - GT, netFill);
     for (float x = 0; x < GDEPTH; x += 6) {
-        rect(FL - GDEPTH + x, GT, 1, GB - GT, C_NETLN);
-        rect(FR + x, GT, 1, GB - GT, C_NETLN);
+        rect(FL - GDEPTH + x, GT, 1, GB - GT, netLine);
+        rect(FR + x, GT, 1, GB - GT, netLine);
     }
     for (float y = GT; y < GB; y += 6) {
-        rect(FL - GDEPTH, y, GDEPTH, 1, C_NETLN);
-        rect(FR, y, GDEPTH, 1, C_NETLN);
+        rect(FL - GDEPTH, y, GDEPTH, 1, netLine);
+        rect(FR, y, GDEPTH, 1, netLine);
     }
     // contorno de los arcos
-    rect(FL - GDEPTH, GT - 1.5f, GDEPTH, 3, C_LINE);
-    rect(FL - GDEPTH, GB - 1.5f, GDEPTH, 3, C_LINE);
-    rect(FL - GDEPTH - 1.5f, GT - 1.5f, 3, GB - GT + 3, C_LINE);
-    rect(FR, GT - 1.5f, GDEPTH, 3, C_LINE);
-    rect(FR, GB - 1.5f, GDEPTH, 3, C_LINE);
-    rect(FR + GDEPTH - 1.5f, GT - 1.5f, 3, GB - GT + 3, C_LINE);
+    rect(FL - GDEPTH, GT - 1.5f, GDEPTH, 3, line);
+    rect(FL - GDEPTH, GB - 1.5f, GDEPTH, 3, line);
+    rect(FL - GDEPTH - 1.5f, GT - 1.5f, 3, GB - GT + 3, line);
+    rect(FR, GT - 1.5f, GDEPTH, 3, line);
+    rect(FR, GB - 1.5f, GDEPTH, 3, line);
+    rect(FR + GDEPTH - 1.5f, GT - 1.5f, 3, GB - GT + 3, line);
 
     // lineas del campo
-    rect(FL - 1.5f, FT - 1.5f, FR - FL + 3, 3, C_LINE);
-    rect(FL - 1.5f, FB - 1.5f, FR - FL + 3, 3, C_LINE);
-    rect(FL - 1.5f, FT - 1.5f, 3, GT - FT + 1.5f, C_LINE);
-    rect(FL - 1.5f, GB, 3, FB - GB + 1.5f, C_LINE);
-    rect(FR - 1.5f, FT - 1.5f, 3, GT - FT + 1.5f, C_LINE);
-    rect(FR - 1.5f, GB, 3, FB - GB + 1.5f, C_LINE);
+    rect(FL - 1.5f, FT - 1.5f, FR - FL + 3, 3, line);
+    rect(FL - 1.5f, FB - 1.5f, FR - FL + 3, 3, line);
+    rect(FL - 1.5f, FT - 1.5f, 3, GT - FT + 1.5f, line);
+    rect(FL - 1.5f, GB, 3, FB - GB + 1.5f, line);
+    rect(FR - 1.5f, FT - 1.5f, 3, GT - FT + 1.5f, line);
+    rect(FR - 1.5f, GB, 3, FB - GB + 1.5f, line);
 
     // linea de gol de cada equipo
     rect(FL - 2, GT, 4, GB - GT, C_RED);
     rect(FR - 2, GT, 4, GB - GT, C_BLUE);
 
     // centro
-    rect(CX - 1.5f, FT, 3, FB - FT, C_LINE);
-    ring(CX, CY, 70, 3, C_LINE);
-    circle(CX, CY, 3.5f, C_LINE);
+    rect(CX - 1.5f, FT, 3, FB - FT, line);
+    ring(CX, CY, (FB - FT) * 0.2f, 3, line);
+    circle(CX, CY, 3.5f, line);
+
+    // obstaculos
+    for (int k = 0; k < nObs; k++) {
+        circle(obs[k].x + 2, obs[k].y + 4, obs[k].r + 2, C_SHADOW);
+        circle(obs[k].x, obs[k].y, obs[k].r + 2, C_BLACK);
+        sphere(obs[k].x, obs[k].y, obs[k].r, COL(190, 196, 204), COL(84, 90, 100));
+    }
 
     // postes
     for (int k = 0; k < 4; k++) {
@@ -528,21 +625,21 @@ static void drawField(void) {
 }
 
 static void drawBall(void) {
-    circle(ball.x + 2, ball.y + 4, BALL_R + 2, C_SHADOW);
-    circle(ball.x, ball.y, BALL_R + 2, C_BLACK);
+    circle(ball.x + 2, ball.y + 3, BALL_R + 2, C_SHADOW);
+    circle(ball.x, ball.y, BALL_R + 1.5f, C_BLACK);
     sphere(ball.x, ball.y, BALL_R, COL(255, 255, 255), COL(176, 180, 186));
-    ngon(ball.x, ball.y, 3.6f, 5, COL(45, 48, 54));
+    ngon(ball.x, ball.y, BALL_R * 0.38f, 5, COL(45, 48, 54), ballAng);
 }
 
 static void drawPlayer(int i) {
     GXColor tc = (team[i] == 0) ? C_RED : C_BLUE;
     float x = pl[i].x, y = pl[i].y;
-    circle(x + 2, y + 4, PLAYER_R + 2, C_SHADOW);
-    if (kickCool[i] > 6) ring(x, y, PLAYER_R + 7, 3, C_WHITE); // aro de patada
-    circle(x, y, PLAYER_R + 2, C_BLACK);
+    circle(x + 2, y + 3, PLAYER_R + 1.5f, C_SHADOW);
+    if (kickCool[i] > 4) ring(x, y, PLAYER_R + 6, 3, C_WHITE); // aro de patada
+    circle(x, y, PLAYER_R + 1.5f, C_BLACK);
     sphere(x, y, PLAYER_R, shade(tc, 1.35f), shade(tc, 0.72f));
     char n[2] = { (char)('1' + i), 0 };
-    text(x - 5, y - 7, 2, n, C_BLACK);
+    text(x - 3.75f, y - 5.25f, 1.5f, n, C_BLACK);
 }
 
 static void drawHud(void) {
@@ -573,8 +670,12 @@ static void drawHud(void) {
 
     // pie
     snprintf(s, sizeof(s), "META: %d GOLES", goalLimit);
-    textS(FL, 452, 2, s, C_LINE);
-    textS(FR - textWidth("HOME: MENU", 2), 452, 2, "HOME: MENU", C_LINE);
+    textS(12, 452, 2, s, C_LINE);
+    textS(628 - textWidth("HOME: MENU", 2), 452, 2, "HOME: MENU", C_LINE);
+    if (powerOn || curveOn) {
+        const char *m = (powerOn && curveOn) ? "POTENTE Y CURVO" : (powerOn ? "TIRO POTENTE" : "TIRO CURVO");
+        textCenterS(452, 2, m, C_YELLOW);
+    }
 }
 
 static void drawWinner(void) {
@@ -601,7 +702,7 @@ static void drawGame(void) {
     drawHud();
 
     if (state == ST_GOAL) {
-        textCenterS(200, 12, "GOL!", lastScorer == 0 ? C_RED : C_BLUE);
+        textCenterS(CY - 40, 12, "GOL!", lastScorer == 0 ? C_RED : C_BLUE);
     }
     if (state == ST_END) drawWinner();
 }
@@ -639,9 +740,8 @@ static void drawMenu(void) {
     textCenterS(66, 9, "HAXBALL", C_WHITE);
     textCenterS(140, 3, "WII", C_YELLOW);
 
-    button(205, "JUGAR", menuSel == 0);
-    button(275, "OPCIONES", menuSel == 1);
-    button(345, "SALIR", menuSel == 2);
+    button(220, "JUGAR", menuSel == 0);
+    button(300, "SALIR", menuSel == 1);
 
     char s[40];
     snprintf(s, sizeof(s), "WIIMOTES CONECTADOS: %d", countConnected());
@@ -650,33 +750,36 @@ static void drawMenu(void) {
 }
 
 static void optionRow(float y, const char *label, const char *value, bool selected) {
-    if (selected) rect(56, y - 4, 528, 68, C_YELLOW);
-    else rect(58, y - 2, 524, 64, C_BLACK);
-    rectG(60, y, 520, 60, selected ? COL(96, 112, 100) : COL(58, 72, 64),
+    if (selected) rect(56, y - 3, 528, 50, C_YELLOW);
+    else rect(58, y - 1, 524, 46, C_BLACK);
+    rectG(60, y, 520, 44, selected ? COL(96, 112, 100) : COL(58, 72, 64),
                           selected ? COL(46, 58, 50) : COL(30, 38, 34));
-    textS(84, y + 16, 4, label, C_WHITE);
+    textS(84, y + 11, 3, label, C_WHITE);
     char v[40];
     snprintf(v, sizeof(v), "< %s >", value);
-    textS(560 - textWidth(v, 3), y + 20, 3, v, selected ? C_YELLOW : C_WHITE);
+    textS(560 - textWidth(v, 3), y + 11, 3, v, selected ? C_YELLOW : C_WHITE);
 }
+
+#define OPT_ROWS 6   // 0 cancha, 1 tiempo, 2 goles, 3 potente, 4 curvo, 5 empezar
 
 static void drawOptions(void) {
     menuBackground();
-    textCenterS(36, 7, "OPCIONES", C_WHITE);
+    textCenterS(20, 6, "PARTIDA", C_WHITE);
 
     char t[24], g[8];
     if (TIME_OPTS[timeIdx] > 0) snprintf(t, sizeof(t), "%d:00", TIME_OPTS[timeIdx]);
     else snprintf(t, sizeof(t), "SIN TIEMPO");
     snprintf(g, sizeof(g), "%d", goalLimit);
 
-    optionRow(130, "TIEMPO", t, optSel == 0);
-    optionRow(210, "GOLES", g, optSel == 1);
+    optionRow(80,  "CANCHA", FIELDS[fieldIdx].name, optSel == 0);
+    optionRow(130, "TIEMPO", t, optSel == 1);
+    optionRow(180, "GOLES", g, optSel == 2);
+    optionRow(230, "TIRO POTENTE", powerOn ? "SI" : "NO", optSel == 3);
+    optionRow(280, "TIRO CURVO", curveOn ? "SI" : "NO", optSel == 4);
 
-    textCenterS(292, 2, "GANA QUIEN LLEGUE PRIMERO A ESOS GOLES", C_LINE);
-    textCenterS(314, 2, "SI SE ACABA EL TIEMPO EMPATADOS: MUERTE SUBITA", C_LINE);
-
-    button(350, "VOLVER", optSel == 2);
-    textCenterS(440, 2, "ARRIBA ABAJO: MOVER  A: SIGUIENTE  B: ANTERIOR", C_GREY);
+    button(350, "EMPEZAR", optSel == 5);
+    textCenterS(428, 2, "ARRIBA ABAJO: MOVER  A: SIGUIENTE  B: ANTERIOR", C_GREY);
+    textCenterS(450, 2, "HOME: VOLVER AL MENU", C_GREY);
 }
 
 // ------------------------------------------------------------------
@@ -710,29 +813,40 @@ int main(void) {
 
         if (state == ST_MENU) {
             if ((down & (WPAD_BUTTON_UP | WPAD_BUTTON_RIGHT)) && menuSel > 0) menuSel--;
-            if ((down & (WPAD_BUTTON_DOWN | WPAD_BUTTON_LEFT)) && menuSel < 2) menuSel++;
+            if ((down & (WPAD_BUTTON_DOWN | WPAD_BUTTON_LEFT)) && menuSel < 1) menuSel++;
             if (down & (WPAD_BUTTON_A | WPAD_BUTTON_1 | WPAD_BUTTON_2)) {
-                if (menuSel == 0) startMatch();
-                else if (menuSel == 1) { state = ST_OPT; optSel = 0; }
+                if (menuSel == 0) { state = ST_OPT; optSel = 5; } // JUGAR abre la personalizacion
                 else running = false;
             }
             if (down & WPAD_BUTTON_HOME) running = false;
-            if (state == ST_MENU) drawMenu(); else if (state == ST_OPT) drawOptions(); else drawGame();
+            if (state == ST_MENU) drawMenu(); else drawOptions();
         } else if (state == ST_OPT) {
             if ((down & (WPAD_BUTTON_UP | WPAD_BUTTON_RIGHT)) && optSel > 0) optSel--;
-            if ((down & (WPAD_BUTTON_DOWN | WPAD_BUTTON_LEFT)) && optSel < 2) optSel++;
+            if ((down & (WPAD_BUTTON_DOWN | WPAD_BUTTON_LEFT)) && optSel < OPT_ROWS - 1) optSel++;
             if (down & (WPAD_BUTTON_A | WPAD_BUTTON_2)) {
-                if (optSel == 0) timeIdx = (timeIdx + 1) % 5;
-                else if (optSel == 1) goalLimit = goalLimit % 10 + 1;
-                else state = ST_MENU;
+                switch (optSel) {
+                    case 0: fieldIdx = (fieldIdx + 1) % NFIELDS; break;
+                    case 1: timeIdx = (timeIdx + 1) % 5; break;
+                    case 2: goalLimit = goalLimit % 10 + 1; break;
+                    case 3: powerOn = !powerOn; break;
+                    case 4: curveOn = !curveOn; break;
+                    case 5: startMatch(); break;
+                }
             }
             if (down & (WPAD_BUTTON_B | WPAD_BUTTON_1)) {
-                if (optSel == 0) timeIdx = (timeIdx + 4) % 5;
-                else if (optSel == 1) goalLimit = (goalLimit + 8) % 10 + 1;
-                else state = ST_MENU;
+                switch (optSel) {
+                    case 0: fieldIdx = (fieldIdx + NFIELDS - 1) % NFIELDS; break;
+                    case 1: timeIdx = (timeIdx + 4) % 5; break;
+                    case 2: goalLimit = (goalLimit + 8) % 10 + 1; break;
+                    case 3: powerOn = !powerOn; break;
+                    case 4: curveOn = !curveOn; break;
+                    case 5: state = ST_MENU; break;
+                }
             }
             if (down & WPAD_BUTTON_HOME) state = ST_MENU;
-            if (state == ST_OPT) drawOptions(); else drawMenu();
+            if (state == ST_OPT) drawOptions();
+            else if (state == ST_MENU) drawMenu();
+            else drawGame();
         } else {
             if (down & WPAD_BUTTON_HOME) state = ST_MENU;
             else if (state == ST_END) {

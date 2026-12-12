@@ -338,8 +338,8 @@ static const Field *cur = &FIELDS[0];
 #define POST_R 5.0f
 #define KICK 7.0f
 #define POWER_MULT 1.7f
-#define CHARGE_MS 750    // contacto necesario con el balon para el tiro especial (0,75 s)
-#define STICK 0.25f      // cuanto "acompana" la pelota al jugador en contacto
+#define CHARGE_MS 500    // contacto necesario con el balon para el tiro especial (0,5 s)
+#define STICK 0.09f      // cuanto "acompana" la pelota al jugador en contacto
 
 typedef struct { float x, y, vx, vy, r, im; } Body;
 
@@ -474,19 +474,82 @@ static void wallsPlayer(Body *p) {
     if (p->y > maxY) { p->y = maxY; if (p->vy > 0) p->vy = 0; }
 }
 
+// Tipos de expansion que informa WPAD_Probe
+#define EXPT_NUNCHUK 1
+#define EXPT_CLASSIC 2
+
+static void stickXY(float ang, float mag, float *x, float *y) {
+    if (mag < 0.2f) { *x = 0; *y = 0; return; }
+    if (mag > 1.0f) mag = 1.0f;
+    float r = ang * (float)M_PI / 180.0f;   // 0 = arriba, sentido horario
+    *x = sinf(r) * mag;
+    *y = -cosf(r) * mag;
+}
+
+// Lee el control del jugador i: Wiimote horizontal, Wiimote + Nunchuk o Classic Controller
+static void readControls(int i, float *ax, float *ay, bool *kick) {
+    u32 h = WPAD_ButtonsHeld(i), dn = WPAD_ButtonsDown(i);
+    u32 type = 0;
+    WPAD_Probe(i, &type);
+    float x = 0, y = 0;
+    u32 kmask;
+
+    if (type == EXPT_NUNCHUK) {
+        WPADData *wd = WPAD_Data(i);
+        if (wd) stickXY(wd->exp.nunchuk.js.ang, wd->exp.nunchuk.js.mag, &x, &y);
+        kmask = WPAD_BUTTON_A | WPAD_BUTTON_B | WPAD_NUNCHUK_BUTTON_Z | WPAD_NUNCHUK_BUTTON_C;
+    } else if (type == EXPT_CLASSIC) {
+        WPADData *wd = WPAD_Data(i);
+        if (wd) stickXY(wd->exp.classic.ljs.ang, wd->exp.classic.ljs.mag, &x, &y);
+        if (h & WPAD_CLASSIC_BUTTON_LEFT)  x -= 1.0f;
+        if (h & WPAD_CLASSIC_BUTTON_RIGHT) x += 1.0f;
+        if (h & WPAD_CLASSIC_BUTTON_UP)    y -= 1.0f;
+        if (h & WPAD_CLASSIC_BUTTON_DOWN)  y += 1.0f;
+        float m = sqrtf(x * x + y * y);
+        if (m > 1.0f) { x /= m; y /= m; }
+        kmask = WPAD_CLASSIC_BUTTON_A | WPAD_CLASSIC_BUTTON_B | WPAD_CLASSIC_BUTTON_X |
+                WPAD_CLASSIC_BUTTON_Y | WPAD_CLASSIC_BUTTON_ZL | WPAD_CLASSIC_BUTTON_ZR |
+                WPAD_CLASSIC_BUTTON_FULL_L | WPAD_CLASSIC_BUTTON_FULL_R;
+    } else {
+        // Wiimote sola en horizontal (1 y 2 a la derecha)
+        //   WPAD ARRIBA = izquierda | ABAJO = derecha | DERECHA = arriba | IZQUIERDA = abajo
+        x = ((h & WPAD_BUTTON_DOWN) ? 1.f : 0.f) - ((h & WPAD_BUTTON_UP) ? 1.f : 0.f);
+        y = ((h & WPAD_BUTTON_LEFT) ? 1.f : 0.f) - ((h & WPAD_BUTTON_RIGHT) ? 1.f : 0.f);
+        if (x != 0 && y != 0) { x *= 0.7071f; y *= 0.7071f; }
+        kmask = WPAD_BUTTON_A | WPAD_BUTTON_B | WPAD_BUTTON_1 | WPAD_BUTTON_2;
+    }
+    *ax = x; *ay = y;
+    *kick = (dn & kmask) != 0;
+}
+
+// Botones recien pulsados para los menus (traduce Nunchuk y Classic a botones de Wiimote)
+static u32 menuButtons(void) {
+    u32 out = 0;
+    for (int i = 0; i < 4; i++) {
+        u32 d = WPAD_ButtonsDown(i);
+        out |= d & 0xFFFF;
+        if (d & WPAD_CLASSIC_BUTTON_UP)    out |= WPAD_BUTTON_UP;
+        if (d & WPAD_CLASSIC_BUTTON_DOWN)  out |= WPAD_BUTTON_DOWN;
+        if (d & WPAD_CLASSIC_BUTTON_LEFT)  out |= WPAD_BUTTON_LEFT;
+        if (d & WPAD_CLASSIC_BUTTON_RIGHT) out |= WPAD_BUTTON_RIGHT;
+        if (d & (WPAD_CLASSIC_BUTTON_A | WPAD_NUNCHUK_BUTTON_Z)) out |= WPAD_BUTTON_A;
+        if (d & (WPAD_CLASSIC_BUTTON_B | WPAD_NUNCHUK_BUTTON_C)) out |= WPAD_BUTTON_B;
+        if (d & WPAD_CLASSIC_BUTTON_HOME)  out |= WPAD_BUTTON_HOME;
+    }
+    return out;
+}
+
 static void stepGame(void) {
     // Entrada: Wiimote horizontal (1 y 2 a la derecha)
     //   WPAD ARRIBA = izquierda | ABAJO = derecha | DERECHA = arriba | IZQUIERDA = abajo
     for (int i = 0; i < 4; i++) {
         if (!act[i]) continue;
-        u32 h = WPAD_ButtonsHeld(i);
-        float ax = ((h & WPAD_BUTTON_DOWN) ? 1.f : 0.f) - ((h & WPAD_BUTTON_UP) ? 1.f : 0.f);
-        float ay = ((h & WPAD_BUTTON_LEFT) ? 1.f : 0.f) - ((h & WPAD_BUTTON_RIGHT) ? 1.f : 0.f);
-        if (ax != 0 && ay != 0) { ax *= 0.7071f; ay *= 0.7071f; }
+        float ax, ay;
+        bool kickPressed;
+        readControls(i, &ax, &ay, &kickPressed);
         if (state == ST_PLAY) { pl[i].vx += ax * cur->accel; pl[i].vy += ay * cur->accel; }
 
         // Contacto con el balon (con 0,3 s de tolerancia si se separa un instante)
-        u32 dn = WPAD_ButtonsDown(i);
         float dx = ball.x - pl[i].x, dy = ball.y - pl[i].y;
         float d = sqrtf(dx * dx + dy * dy);
         if (d < PLAYER_R + BALL_R + 5.0f) {
@@ -500,12 +563,12 @@ static void stepGame(void) {
 
         // Patada al pulsar (con un pequeno margen de 6 cuadros)
         if (kickCool[i] > 0) kickCool[i]--;
-        if (dn & (WPAD_BUTTON_A | WPAD_BUTTON_B | WPAD_BUTTON_1 | WPAD_BUTTON_2)) kickBuf[i] = 6;
+        if (kickPressed) kickBuf[i] = 6;
         else if (kickBuf[i] > 0) kickBuf[i]--;
 
         if (kickBuf[i] > 0 && kickCool[i] == 0 && d < PLAYER_R + BALL_R + 5.0f && d > 0.001f) {
             float nx = dx / d, ny = dy / d;
-            // Tiros especiales: solo con 0,75 s de contacto seguido
+            // Tiros especiales: solo con 0,5 s de contacto seguido
             bool charged = (contactMs[i] >= CHARGE_MS);
             bool pw = powerOn && charged;
             bool cv = curveOn && charged;
@@ -532,7 +595,7 @@ static void stepGame(void) {
         // Control del balon: en contacto, la pelota acompana al jugador y casi no rebota
         if (kickCool[i] == 0 && d < PLAYER_R + BALL_R + 5.0f) {
             float rvx = ball.vx - pl[i].vx, rvy = ball.vy - pl[i].vy;
-            if (rvx * rvx + rvy * rvy < 49.0f) { // los remates muy fuertes si rebotan
+            if (rvx * rvx + rvy * rvy < 36.0f) { // los remates muy fuertes si rebotan
                 ball.vx += (pl[i].vx - ball.vx) * STICK;
                 ball.vy += (pl[i].vy - ball.vy) * STICK;
             }
@@ -564,7 +627,7 @@ static void stepGame(void) {
 
         for (int i = 0; i < 4; i++) {
             if (!act[i]) continue;
-            collide(&pl[i], &ball, 0.12f);
+            collide(&pl[i], &ball, 0.3f);
             for (int j = i + 1; j < 4; j++)
                 if (act[j]) collide(&pl[i], &pl[j], 0.5f);
             for (int k = 0; k < 4; k++) collide(&post[k], &pl[i], 0.3f);
@@ -688,23 +751,23 @@ static void drawBall(void) {
 static void drawPlayer(int i) {
     GXColor tc = (team[i] == 0) ? C_RED : C_BLUE;
     float x = pl[i].x, y = pl[i].y;
-    circle(x + 2, y + 3, PLAYER_R + 2.5f, C_SHADOW);
+    circle(x + 2, y + 3, PLAYER_R + 3.5f, C_SHADOW);
 
     // aro blanco permanente, un poco mas grande que el jugador
-    ring(x, y, PLAYER_R + 5.5f, 2.5f, C_WHITE);
+    ring(x, y, PLAYER_R + 7.5f, 3, C_WHITE);
 
     // barra de carga del tiro especial (se llena con 1 s de contacto)
     if ((powerOn || curveOn) && contactMs[i] > 0) {
         float f = contactMs[i] / (float)CHARGE_MS;
         if (f >= 1.0f) {
-            ring(x, y, PLAYER_R + 5.5f, 4.5f, C_YELLOW);
-            ring(x, y, PLAYER_R + 11, 2, (GXColor){ 250, 215, 70, 110 });
+            ring(x, y, PLAYER_R + 7.5f, 5, C_YELLOW);
+            ring(x, y, PLAYER_R + 13.5f, 2, (GXColor){ 250, 215, 70, 110 });
         } else {
-            arc(x, y, PLAYER_R + 5.5f, 4.5f, f, C_YELLOW);
+            arc(x, y, PLAYER_R + 7.5f, 5, f, C_YELLOW);
         }
     }
     // destello al patear (dorado si fue tiro especial)
-    if (kickCool[i] > 4) ring(x, y, PLAYER_R + 9, 3.5f, kickSpec[i] ? C_YELLOW : C_WHITE);
+    if (kickCool[i] > 4) ring(x, y, PLAYER_R + 11, 4, kickSpec[i] ? C_YELLOW : C_WHITE);
 
     circle(x, y, PLAYER_R + 1.5f, C_BLACK);
     sphere(x, y, PLAYER_R, shade(tc, 1.35f), shade(tc, 0.72f));
@@ -788,28 +851,28 @@ static void bevel(float x, float y, float w, float h, GXColor light, GXColor dar
 }
 
 static void menuBackground(void) {
-    GXColor lineA = { 199, 230, 189, 30 };
-    rectG(0, 0, 640, 480, COL(80, 104, 72), COL(28, 42, 30));
+    GXColor lineA = { 215, 240, 205, 48 };
+    rectG(0, 0, 640, 480, COL(122, 156, 106), COL(58, 86, 60));
     // franjas de cesped
     for (int i = 0; i < 16; i++) {
-        if (i & 1) rect(i * 40, 0, 40, 480, (GXColor){ 255, 255, 255, 10 });
-        else       rect(i * 40, 0, 40, 480, (GXColor){ 0, 0, 0, 14 });
+        if (i & 1) rect(i * 40, 0, 40, 480, (GXColor){ 255, 255, 255, 16 });
+        else       rect(i * 40, 0, 40, 480, (GXColor){ 0, 0, 0, 8 });
     }
     // marcas de cancha tenues
     ring(320, 300, 190, 5, lineA);
     rect(0, 298, 640, 4, lineA);
     ring(320, 300, 8, 8, lineA);
     // vineta arriba y abajo
-    rectG(0, 0, 640, 130, (GXColor){ 0, 0, 0, 120 }, (GXColor){ 0, 0, 0, 0 });
-    rectG(0, 350, 640, 130, (GXColor){ 0, 0, 0, 0 }, (GXColor){ 0, 0, 0, 130 });
+    rectG(0, 0, 640, 100, (GXColor){ 0, 0, 0, 45 }, (GXColor){ 0, 0, 0, 0 });
+    rectG(0, 380, 640, 100, (GXColor){ 0, 0, 0, 0 }, (GXColor){ 0, 0, 0, 55 });
 }
 
 static void button(float y, const char *label, bool selected) {
     float x = 170, w = 300, h = 58;
     rect(x - 6, y - 6, w + 12, h + 12, C_BLACK);
-    rect(x - 4, y - 4, w + 8, h + 8, selected ? C_YELLOW : COL(74, 90, 80));
-    rectG(x, y, w, h, selected ? COL(255, 228, 104) : COL(84, 100, 90),
-                       selected ? COL(206, 160, 30) : COL(32, 40, 36));
+    rect(x - 4, y - 4, w + 8, h + 8, selected ? C_YELLOW : COL(128, 150, 132));
+    rectG(x, y, w, h, selected ? COL(255, 232, 120) : COL(118, 138, 124),
+                       selected ? COL(222, 176, 40) : COL(60, 76, 66));
     rectG(x, y, w, h / 2, (GXColor){ 255, 255, 255, 60 }, (GXColor){ 255, 255, 255, 8 });
     rect(x, y + h - 3, w, 3, (GXColor){ 0, 0, 0, 55 });
     bevel(x, y, w, h, (GXColor){ 255, 255, 255, 100 }, (GXColor){ 0, 0, 0, 100 });
@@ -836,8 +899,9 @@ static void drawMenu(void) {
 
     char s[40];
     snprintf(s, sizeof(s), "WIIMOTES CONECTADOS: %d", countConnected());
-    textCenterS(425, 2, s, C_LINE);
-    textCenterS(450, 2, "WIIMOTE HORIZONTAL  A: ELEGIR  HOME: SALIR", C_GREY);
+    textCenterS(406, 2, s, C_LINE);
+    textCenterS(428, 2, "WIIMOTE HORIZONTAL  NUNCHUK  CLASSIC", C_WHITE);
+    textCenterS(450, 2, "A: ELEGIR  HOME: SALIR", C_GREY);
 }
 
 #define OPT_ROWS 6   // 0 cancha, 1 tiempo, 2 goles, 3 potente, 4 curvo, 5 empezar
@@ -893,14 +957,14 @@ static void fieldPreview(const Field *f, float bx, float by, float bw, float bh)
 static void optionRow(float y, const char *label, const char *value, bool sel, GXColor vcol) {
     float x = 24, w = 384, h = 44;
     rect(x - 4, y - 4, w + 8, h + 8, C_BLACK);
-    rect(x - 2, y - 2, w + 4, h + 4, sel ? C_YELLOW : COL(74, 90, 80));
-    rectG(x, y, w, h, sel ? COL(112, 130, 116) : COL(66, 80, 72),
-                      sel ? COL(44, 56, 48) : COL(28, 36, 32));
+    rect(x - 2, y - 2, w + 4, h + 4, sel ? C_YELLOW : COL(128, 150, 132));
+    rectG(x, y, w, h, sel ? COL(146, 166, 150) : COL(104, 122, 110),
+                      sel ? COL(72, 88, 76) : COL(56, 70, 62));
     rectG(x, y, w, h / 2, (GXColor){ 255, 255, 255, 46 }, (GXColor){ 255, 255, 255, 6 });
     rect(x, y + h - 3, w, 3, (GXColor){ 0, 0, 0, 60 });
     bevel(x, y, w, h, (GXColor){ 255, 255, 255, 80 }, (GXColor){ 0, 0, 0, 90 });
-    rectG(x, y, 6, h, sel ? COL(255, 236, 130) : COL(150, 170, 154),
-                      sel ? COL(210, 164, 34) : COL(84, 100, 90));
+    rectG(x, y, 6, h, sel ? COL(255, 238, 140) : COL(186, 204, 190),
+                      sel ? COL(222, 176, 40) : COL(110, 128, 116));
     rect(x + 6, y, 1, h, (GXColor){ 0, 0, 0, 90 });
     textS(x + 18, y + 11, 3, label, C_WHITE);
 
@@ -911,7 +975,7 @@ static void optionRow(float y, const char *label, const char *value, bool sel, G
     while (vs > 1.5f && textWidth(v, vs) > avail) vs -= 0.5f;
     float vw = textWidth(v, vs);
     // caja hundida para el valor
-    rect(x + w - 20 - vw, y + 6, vw + 16, h - 12, (GXColor){ 0, 0, 0, 90 });
+    rect(x + w - 20 - vw, y + 6, vw + 16, h - 12, (GXColor){ 0, 0, 0, 60 });
     bevel(x + w - 20 - vw, y + 6, vw + 16, h - 12, (GXColor){ 0, 0, 0, 120 }, (GXColor){ 255, 255, 255, 60 });
     textS(x + w - 12 - vw, y + (h - 7 * vs) / 2, vs, v, vcol);
 }
@@ -934,8 +998,8 @@ static void drawOptions(void) {
 
     // tarjeta con la vista previa de la cancha
     rect(417, 66, 206, 264, C_BLACK);
-    rect(420, 69, 200, 258, optSel == 0 ? C_YELLOW : COL(74, 90, 80));
-    rectG(424, 72, 192, 252, COL(72, 88, 78), COL(24, 32, 28));
+    rect(420, 69, 200, 258, optSel == 0 ? C_YELLOW : COL(128, 150, 132));
+    rectG(424, 72, 192, 252, COL(112, 132, 118), COL(54, 68, 60));
     rectG(424, 72, 192, 70, (GXColor){ 255, 255, 255, 34 }, (GXColor){ 255, 255, 255, 0 });
     rect(430, 78, 180, 120, C_BLACK);
     fieldPreview(&FIELDS[fieldIdx], 432, 80, 176, 116);
@@ -949,7 +1013,7 @@ static void drawOptions(void) {
     textC(520, 292, 2, powerOn ? "POTENTE: SI" : "POTENTE: NO", powerOn ? on : off);
     textC(520, 308, 2, curveOn ? "CURVO: SI" : "CURVO: NO", curveOn ? on : off);
 
-    textCenterS(334, 2, "TIROS ESPECIALES: 0.75 S DE CONTACTO",
+    textCenterS(334, 2, "TIROS ESPECIALES: 0.5 S DE CONTACTO",
                 (powerOn || curveOn) ? C_YELLOW : C_GREY);
 
     button(360, "EMPEZAR", optSel == 5);
@@ -965,7 +1029,7 @@ int main(void) {
 
     WPAD_Init();
     step("4 - WPAD_Init listo");
-    WPAD_SetDataFormat(WPAD_CHAN_ALL, WPAD_FMT_BTNS);
+    WPAD_SetDataFormat(WPAD_CHAN_ALL, WPAD_FMT_BTNS_ACC_IR);
     step("5 - formato de datos WPAD listo");
     SYS_SetPowerCallback(onPower);
     WPAD_SetPowerButtonCallback(onWpadPower);
@@ -978,8 +1042,7 @@ int main(void) {
         WPAD_ScanPads();
         u32 down = 0;
         // Ignorar botones el primer segundo (el A con el que se abrio el juego)
-        if (++frames > 60)
-            for (int i = 0; i < 4; i++) down |= WPAD_ButtonsDown(i);
+        if (++frames > 60) down = menuButtons();
 
         u64 now = gettime();
         dtMs = ticks_to_millisecs(now - lastT);

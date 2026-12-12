@@ -3,6 +3,7 @@
 // Menu: JUGAR / OPCIONES / SALIR
 
 #include <gccore.h>
+#include <ogc/lwp_watchdog.h>
 #include <wiiuse/wpad.h>
 #include <malloc.h>
 #include <math.h>

@@ -340,6 +340,9 @@ static const Field *cur = &FIELDS[0];
 #define POWER_MULT 1.7f
 #define CHARGE_MS 500    // contacto necesario con el balon para el tiro especial (0,5 s)
 #define STICK 0.09f      // cuanto "acompana" la pelota al jugador en contacto
+#define CONTACT_EXTRA 26.0f  // distancia extra que cuenta como "contacto" para cargar el tiro
+#define GRACE_MS 700         // tiempo que se aguanta la carga si la pelota se aleja un momento
+#define KICK_REACH 8.0f      // alcance de la patada (desde el borde del jugador)
 
 typedef struct { float x, y, vx, vy, r, im; } Body;
 
@@ -559,13 +562,16 @@ static void stepGame(void) {
         // Contacto con el balon (con 0,3 s de tolerancia si se separa un instante)
         float dx = ball.x - pl[i].x, dy = ball.y - pl[i].y;
         float d = sqrtf(dx * dx + dy * dy);
-        if (d < PLAYER_R + BALL_R + 5.0f) {
+        if (d < PLAYER_R + BALL_R + CONTACT_EXTRA) {
             contactMs[i] += (int)dtMs;
             if (contactMs[i] > CHARGE_MS) contactMs[i] = CHARGE_MS;
             graceMs[i] = 0;
         } else {
             graceMs[i] += (int)dtMs;
-            if (graceMs[i] > 300) contactMs[i] = 0;
+            if (graceMs[i] > GRACE_MS) {          // la carga baja de a poco, no se pierde de golpe
+                contactMs[i] -= (int)dtMs;
+                if (contactMs[i] < 0) contactMs[i] = 0;
+            }
         }
 
         // Patada al pulsar (con un pequeno margen de 6 cuadros)
@@ -573,12 +579,20 @@ static void stepGame(void) {
         if (kickPressed) { kickBuf[i] = 6; kickPow[i] = infiniteOn && powerPressed; }
         else if (kickBuf[i] > 0) kickBuf[i]--;
 
-        if (kickBuf[i] > 0 && kickCool[i] == 0 && d < PLAYER_R + BALL_R + 5.0f && d > 0.001f) {
+        if (kickBuf[i] > 0 && kickCool[i] == 0 && d < PLAYER_R + BALL_R + KICK_REACH && d > 0.001f) {
             float nx = dx / d, ny = dy / d;
             // Tiros especiales: solo con 0,5 s de contacto seguido
             bool charged = (contactMs[i] >= CHARGE_MS);
-            bool pw = (powerOn && charged) || kickPow[i];   // potente infinito: sin carga
-            bool cv = curveOn && charged;
+            bool pw, cv;
+            if (kickPow[i]) {
+                // INFINITO: el boton dedicado lanza los tiros activados SIN cargar
+                // (si no hay ninguno activado, sale el potente)
+                pw = powerOn || !curveOn;
+                cv = curveOn;
+            } else {
+                pw = powerOn && charged;
+                cv = curveOn && charged;
+            }
             float power = KICK * (pw ? POWER_MULT : 1.0f);
             ball.vx += nx * power;
             ball.vy += ny * power;
@@ -764,8 +778,13 @@ static void drawPlayer(int i) {
     // aro blanco permanente, un poco mas grande que el jugador
     ring(x, y, PLAYER_R + 7.5f, 3, C_WHITE);
 
-    // barra de carga del tiro especial (se llena con 1 s de contacto)
-    if ((powerOn || curveOn) && contactMs[i] > 0) {
+    // INFINITO: aro dorado siempre listo (no hace falta cargar)
+    if (infiniteOn) {
+        ring(x, y, PLAYER_R + 7.5f, 5, C_YELLOW);
+        ring(x, y, PLAYER_R + 13.5f, 2, (GXColor){ 250, 215, 70, 110 });
+    }
+    // barra de carga del tiro especial (se llena con 0,5 s de contacto)
+    else if ((powerOn || curveOn) && contactMs[i] > 0) {
         float f = contactMs[i] / (float)CHARGE_MS;
         if (f >= 1.0f) {
             ring(x, y, PLAYER_R + 7.5f, 5, C_YELLOW);

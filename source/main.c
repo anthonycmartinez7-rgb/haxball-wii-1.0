@@ -207,7 +207,7 @@ static void arc(float cx, float cy, float r, float t, float frac, GXColor c) {
 }
 
 // Fuente 5x7: A-Z, 0-9, ':', '-', '!', '>', '<'
-static const u8 font[41][7] = {
+static const u8 font[42][7] = {
     {0x0E,0x11,0x11,0x1F,0x11,0x11,0x11}, // A
     {0x1E,0x11,0x11,0x1E,0x11,0x11,0x1E}, // B
     {0x0E,0x11,0x10,0x10,0x10,0x11,0x0E}, // C
@@ -249,6 +249,7 @@ static const u8 font[41][7] = {
     {0x04,0x04,0x04,0x04,0x04,0x00,0x04}, // !
     {0x10,0x08,0x04,0x02,0x04,0x08,0x10}, // >
     {0x01,0x02,0x04,0x08,0x04,0x02,0x01}, // <
+    {0x00,0x00,0x00,0x00,0x00,0x0C,0x0C}, // .
 };
 
 static int glyphIndex(char ch) {
@@ -260,6 +261,7 @@ static int glyphIndex(char ch) {
         case '!': return 38;
         case '>': return 39;
         case '<': return 40;
+        case '.': return 41;
     }
     return -1;
 }
@@ -336,7 +338,8 @@ static const Field *cur = &FIELDS[0];
 #define POST_R 5.0f
 #define KICK 7.0f
 #define POWER_MULT 1.7f
-#define CHARGE_MS 1000   // contacto necesario con el balon para el tiro especial
+#define CHARGE_MS 750    // contacto necesario con el balon para el tiro especial (0,75 s)
+#define STICK 0.25f      // cuanto "acompana" la pelota al jugador en contacto
 
 typedef struct { float x, y, vx, vy, r, im; } Body;
 
@@ -486,7 +489,7 @@ static void stepGame(void) {
         u32 dn = WPAD_ButtonsDown(i);
         float dx = ball.x - pl[i].x, dy = ball.y - pl[i].y;
         float d = sqrtf(dx * dx + dy * dy);
-        if (d < PLAYER_R + BALL_R + 4.0f) {
+        if (d < PLAYER_R + BALL_R + 5.0f) {
             contactMs[i] += (int)dtMs;
             if (contactMs[i] > CHARGE_MS) contactMs[i] = CHARGE_MS;
             graceMs[i] = 0;
@@ -502,7 +505,7 @@ static void stepGame(void) {
 
         if (kickBuf[i] > 0 && kickCool[i] == 0 && d < PLAYER_R + BALL_R + 5.0f && d > 0.001f) {
             float nx = dx / d, ny = dy / d;
-            // Tiros especiales: solo con 1 segundo de contacto seguido
+            // Tiros especiales: solo con 0,75 s de contacto seguido
             bool charged = (contactMs[i] >= CHARGE_MS);
             bool pw = powerOn && charged;
             bool cv = curveOn && charged;
@@ -526,6 +529,15 @@ static void stepGame(void) {
             contactMs[i] = 0;
             graceMs[i] = 0;
         }
+        // Control del balon: en contacto, la pelota acompana al jugador y casi no rebota
+        if (kickCool[i] == 0 && d < PLAYER_R + BALL_R + 5.0f) {
+            float rvx = ball.vx - pl[i].vx, rvy = ball.vy - pl[i].vy;
+            if (rvx * rvx + rvy * rvy < 49.0f) { // los remates muy fuertes si rebotan
+                ball.vx += (pl[i].vx - ball.vx) * STICK;
+                ball.vy += (pl[i].vy - ball.vy) * STICK;
+            }
+        }
+
         pl[i].vx *= cur->pdamp; pl[i].vy *= cur->pdamp;
     }
     ball.vx *= cur->bdamp; ball.vy *= cur->bdamp;
@@ -552,7 +564,7 @@ static void stepGame(void) {
 
         for (int i = 0; i < 4; i++) {
             if (!act[i]) continue;
-            collide(&pl[i], &ball, 0.5f);
+            collide(&pl[i], &ball, 0.12f);
             for (int j = i + 1; j < 4; j++)
                 if (act[j]) collide(&pl[i], &pl[j], 0.5f);
             for (int k = 0; k < 4; k++) collide(&post[k], &pl[i], 0.3f);
@@ -676,23 +688,23 @@ static void drawBall(void) {
 static void drawPlayer(int i) {
     GXColor tc = (team[i] == 0) ? C_RED : C_BLUE;
     float x = pl[i].x, y = pl[i].y;
-    circle(x + 2, y + 3, PLAYER_R + 1.5f, C_SHADOW);
+    circle(x + 2, y + 3, PLAYER_R + 2.5f, C_SHADOW);
 
     // aro blanco permanente, un poco mas grande que el jugador
-    ring(x, y, PLAYER_R + 4, 2, C_WHITE);
+    ring(x, y, PLAYER_R + 5.5f, 2.5f, C_WHITE);
 
     // barra de carga del tiro especial (se llena con 1 s de contacto)
     if ((powerOn || curveOn) && contactMs[i] > 0) {
         float f = contactMs[i] / (float)CHARGE_MS;
         if (f >= 1.0f) {
-            ring(x, y, PLAYER_R + 4, 4, C_YELLOW);
-            ring(x, y, PLAYER_R + 9, 2, (GXColor){ 250, 215, 70, 110 });
+            ring(x, y, PLAYER_R + 5.5f, 4.5f, C_YELLOW);
+            ring(x, y, PLAYER_R + 11, 2, (GXColor){ 250, 215, 70, 110 });
         } else {
-            arc(x, y, PLAYER_R + 4, 4, f, C_YELLOW);
+            arc(x, y, PLAYER_R + 5.5f, 4.5f, f, C_YELLOW);
         }
     }
     // destello al patear (dorado si fue tiro especial)
-    if (kickCool[i] > 4) ring(x, y, PLAYER_R + 7, 3, kickSpec[i] ? C_YELLOW : C_WHITE);
+    if (kickCool[i] > 4) ring(x, y, PLAYER_R + 9, 3.5f, kickSpec[i] ? C_YELLOW : C_WHITE);
 
     circle(x, y, PLAYER_R + 1.5f, C_BLACK);
     sphere(x, y, PLAYER_R, shade(tc, 1.35f), shade(tc, 0.72f));
@@ -768,20 +780,39 @@ static void drawGame(void) {
 // ------------------------------------------------------------------
 //  Dibujo: menus
 // ------------------------------------------------------------------
+static void bevel(float x, float y, float w, float h, GXColor light, GXColor dark) {
+    rect(x, y, w, 1, light);
+    rect(x, y, 1, h, light);
+    rect(x, y + h - 1, w, 1, dark);
+    rect(x + w - 1, y, 1, h, dark);
+}
+
 static void menuBackground(void) {
-    rectG(0, 0, 640, 480, COL(74, 96, 66), COL(34, 48, 36));
-    ring(320, 300, 190, 5, (GXColor){ 199, 230, 189, 30 });
-    rect(0, 298, 640, 4, (GXColor){ 199, 230, 189, 30 });
-    ring(320, 300, 8, 8, (GXColor){ 199, 230, 189, 30 });
+    GXColor lineA = { 199, 230, 189, 30 };
+    rectG(0, 0, 640, 480, COL(80, 104, 72), COL(28, 42, 30));
+    // franjas de cesped
+    for (int i = 0; i < 16; i++) {
+        if (i & 1) rect(i * 40, 0, 40, 480, (GXColor){ 255, 255, 255, 10 });
+        else       rect(i * 40, 0, 40, 480, (GXColor){ 0, 0, 0, 14 });
+    }
+    // marcas de cancha tenues
+    ring(320, 300, 190, 5, lineA);
+    rect(0, 298, 640, 4, lineA);
+    ring(320, 300, 8, 8, lineA);
+    // vineta arriba y abajo
+    rectG(0, 0, 640, 130, (GXColor){ 0, 0, 0, 120 }, (GXColor){ 0, 0, 0, 0 });
+    rectG(0, 350, 640, 130, (GXColor){ 0, 0, 0, 0 }, (GXColor){ 0, 0, 0, 130 });
 }
 
 static void button(float y, const char *label, bool selected) {
     float x = 170, w = 300, h = 58;
-    if (selected) rect(x - 5, y - 5, w + 10, h + 10, C_YELLOW);
-    else rect(x - 3, y - 3, w + 6, h + 6, C_BLACK);
-    rectG(x, y, w, h, selected ? COL(255, 224, 96) : COL(78, 94, 84),
-                       selected ? COL(214, 168, 36) : COL(36, 44, 40));
-    rect(x, y, w, 2, (GXColor){ 255, 255, 255, 70 });
+    rect(x - 6, y - 6, w + 12, h + 12, C_BLACK);
+    rect(x - 4, y - 4, w + 8, h + 8, selected ? C_YELLOW : COL(74, 90, 80));
+    rectG(x, y, w, h, selected ? COL(255, 228, 104) : COL(84, 100, 90),
+                       selected ? COL(206, 160, 30) : COL(32, 40, 36));
+    rectG(x, y, w, h / 2, (GXColor){ 255, 255, 255, 60 }, (GXColor){ 255, 255, 255, 8 });
+    rect(x, y + h - 3, w, 3, (GXColor){ 0, 0, 0, 55 });
+    bevel(x, y, w, h, (GXColor){ 255, 255, 255, 100 }, (GXColor){ 0, 0, 0, 100 });
     if (selected) textCenter(y + 15, 4, label, C_BLACK);
     else textCenterS(y + 15, 4, label, C_WHITE);
 }
@@ -795,6 +826,7 @@ static void drawMenu(void) {
         circle(x + 3, 105, 34, C_SHADOW);
         circle(x, 100, 32, C_BLACK);
         sphere(x, 100, 29, shade(tc, 1.4f), shade(tc, 0.7f));
+        circle(x - 10, 90, 7, (GXColor){ 255, 255, 255, 55 });
     }
     textCenterS(66, 9, "HAXBALL", C_WHITE);
     textCenterS(140, 3, "WII", C_YELLOW);
@@ -860,20 +892,28 @@ static void fieldPreview(const Field *f, float bx, float by, float bw, float bh)
 
 static void optionRow(float y, const char *label, const char *value, bool sel, GXColor vcol) {
     float x = 24, w = 384, h = 44;
-    rect(x - 3, y - 3, w + 6, h + 6, sel ? C_YELLOW : C_BLACK);
-    rectG(x, y, w, h, sel ? COL(108, 126, 112) : COL(62, 76, 68),
-                      sel ? COL(46, 58, 50) : COL(30, 38, 34));
-    rect(x, y, w, 1, (GXColor){ 255, 255, 255, 60 });            // brillo superior
-    rect(x, y + h - 2, w, 2, (GXColor){ 0, 0, 0, 70 });          // sombra inferior
-    rect(x, y, 6, h, sel ? C_YELLOW : COL(110, 130, 114));       // barra lateral
-    textS(x + 16, y + 11, 3, label, C_WHITE);
+    rect(x - 4, y - 4, w + 8, h + 8, C_BLACK);
+    rect(x - 2, y - 2, w + 4, h + 4, sel ? C_YELLOW : COL(74, 90, 80));
+    rectG(x, y, w, h, sel ? COL(112, 130, 116) : COL(66, 80, 72),
+                      sel ? COL(44, 56, 48) : COL(28, 36, 32));
+    rectG(x, y, w, h / 2, (GXColor){ 255, 255, 255, 46 }, (GXColor){ 255, 255, 255, 6 });
+    rect(x, y + h - 3, w, 3, (GXColor){ 0, 0, 0, 60 });
+    bevel(x, y, w, h, (GXColor){ 255, 255, 255, 80 }, (GXColor){ 0, 0, 0, 90 });
+    rectG(x, y, 6, h, sel ? COL(255, 236, 130) : COL(150, 170, 154),
+                      sel ? COL(210, 164, 34) : COL(84, 100, 90));
+    rect(x + 6, y, 1, h, (GXColor){ 0, 0, 0, 90 });
+    textS(x + 18, y + 11, 3, label, C_WHITE);
 
     char v[40];
     snprintf(v, sizeof(v), "< %s >", value);
-    float avail = w - 16 - textWidth(label, 3) - 32;
+    float avail = w - 18 - textWidth(label, 3) - 40;
     float vs = 3.0f;
     while (vs > 1.5f && textWidth(v, vs) > avail) vs -= 0.5f;
-    textS(x + w - 12 - textWidth(v, vs), y + (h - 7 * vs) / 2, vs, v, vcol);
+    float vw = textWidth(v, vs);
+    // caja hundida para el valor
+    rect(x + w - 20 - vw, y + 6, vw + 16, h - 12, (GXColor){ 0, 0, 0, 90 });
+    bevel(x + w - 20 - vw, y + 6, vw + 16, h - 12, (GXColor){ 0, 0, 0, 120 }, (GXColor){ 255, 255, 255, 60 });
+    textS(x + w - 12 - vw, y + (h - 7 * vs) / 2, vs, v, vcol);
 }
 
 static void drawOptions(void) {
@@ -893,17 +933,23 @@ static void drawOptions(void) {
     optionRow(272, "TIRO CURVO", curveOn ? "SI" : "NO", optSel == 4, curveOn ? on : off);
 
     // tarjeta con la vista previa de la cancha
-    rect(420, 69, 200, 258, optSel == 0 ? C_YELLOW : C_BLACK);
-    rectG(424, 72, 192, 252, COL(62, 76, 68), COL(26, 34, 30));
+    rect(417, 66, 206, 264, C_BLACK);
+    rect(420, 69, 200, 258, optSel == 0 ? C_YELLOW : COL(74, 90, 80));
+    rectG(424, 72, 192, 252, COL(72, 88, 78), COL(24, 32, 28));
+    rectG(424, 72, 192, 70, (GXColor){ 255, 255, 255, 34 }, (GXColor){ 255, 255, 255, 0 });
+    rect(430, 78, 180, 120, C_BLACK);
     fieldPreview(&FIELDS[fieldIdx], 432, 80, 176, 116);
+    rectG(432, 80, 176, 16, (GXColor){ 0, 0, 0, 90 }, (GXColor){ 0, 0, 0, 0 });
+    bevel(432, 80, 176, 116, (GXColor){ 0, 0, 0, 120 }, (GXColor){ 255, 255, 255, 70 });
     textC(520, 206, 3, FIELDS[fieldIdx].name, C_WHITE);
     textC(520, 236, 2, FIELD_DESC[fieldIdx], C_LINE);
-    rect(436, 262, 168, 2, (GXColor){ 199, 230, 189, 60 });
+    rect(436, 262, 168, 2, (GXColor){ 199, 230, 189, 70 });
+    rect(436, 264, 168, 1, (GXColor){ 0, 0, 0, 90 });
     textC(520, 272, 2, "TIROS ESPECIALES", C_GREY);
     textC(520, 292, 2, powerOn ? "POTENTE: SI" : "POTENTE: NO", powerOn ? on : off);
     textC(520, 308, 2, curveOn ? "CURVO: SI" : "CURVO: NO", curveOn ? on : off);
 
-    textCenterS(334, 2, "TIROS ESPECIALES: 1 SEGUNDO DE CONTACTO",
+    textCenterS(334, 2, "TIROS ESPECIALES: 0.75 S DE CONTACTO",
                 (powerOn || curveOn) ? C_YELLOW : C_GREY);
 
     button(360, "EMPEZAR", optSel == 5);

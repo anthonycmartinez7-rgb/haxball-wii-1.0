@@ -207,7 +207,7 @@ static void arc(float cx, float cy, float r, float t, float frac, GXColor c) {
 }
 
 // Fuente 5x7: A-Z, 0-9, ':', '-', '!', '>', '<'
-static const u8 font[42][7] = {
+static const u8 font[43][7] = {
     {0x0E,0x11,0x11,0x1F,0x11,0x11,0x11}, // A
     {0x1E,0x11,0x11,0x1E,0x11,0x11,0x1E}, // B
     {0x0E,0x11,0x10,0x10,0x10,0x11,0x0E}, // C
@@ -250,6 +250,7 @@ static const u8 font[42][7] = {
     {0x10,0x08,0x04,0x02,0x04,0x08,0x10}, // >
     {0x01,0x02,0x04,0x08,0x04,0x02,0x01}, // <
     {0x00,0x00,0x00,0x00,0x00,0x0C,0x0C}, // .
+    {0x19,0x19,0x02,0x04,0x08,0x13,0x13}, // %
 };
 
 static int glyphIndex(char ch) {
@@ -262,6 +263,7 @@ static int glyphIndex(char ch) {
         case '>': return 39;
         case '<': return 40;
         case '.': return 41;
+        case '%': return 42;
     }
     return -1;
 }
@@ -300,26 +302,43 @@ typedef struct {
     float accel, pdamp, bdamp;  // fisica propia de cada cancha
     int nObs;
     float obs[4][3];            // obstaculos: dx, dy, radio (respecto al centro)
+    float rest;                 // rebote base de la pelota (0 = usar 0,8)
 } Field;
 
-#define NFIELDS 5
+#define NFIELDS 10
 static const Field FIELDS[NFIELDS] = {
     { "CLASICA", 45, 595, 88, 438, 60, 30,
       { 113, 140, 90, 255 }, { 66, 86, 60, 255 }, { 40, 56, 40, 255 }, { 199, 230, 189, 255 },
-      0.42f, 0.90f, 0.992f, 0, { { 0, 0, 0 } } },
+      0.42f, 0.90f, 0.992f, 0, { { 0, 0, 0 } }, 0.8f },
     { "GRANDE", 36, 604, 78, 446, 68, 24,
       { 104, 134, 86, 255 }, { 58, 80, 56, 255 }, { 34, 50, 36, 255 }, { 199, 230, 189, 255 },
-      0.42f, 0.90f, 0.992f, 0, { { 0, 0, 0 } } },
+      0.42f, 0.90f, 0.992f, 0, { { 0, 0, 0 } }, 0.8f },
     { "PEQUENA", 130, 510, 128, 388, 45, 30,
       { 120, 146, 96, 255 }, { 70, 90, 62, 255 }, { 42, 58, 42, 255 }, { 199, 230, 189, 255 },
-      0.42f, 0.90f, 0.992f, 0, { { 0, 0, 0 } } },
+      0.42f, 0.90f, 0.992f, 0, { { 0, 0, 0 } }, 0.8f },
     { "HIELO", 45, 595, 88, 438, 60, 30,
       { 168, 200, 224, 255 }, { 96, 118, 140, 255 }, { 52, 66, 84, 255 }, { 240, 248, 255, 255 },
-      0.17f, 0.965f, 0.9985f, 0, { { 0, 0, 0 } } },
+      0.17f, 0.965f, 0.9985f, 0, { { 0, 0, 0 } }, 0.8f },
     { "OBSTACULOS", 45, 595, 88, 438, 60, 30,
       { 108, 134, 96, 255 }, { 62, 82, 62, 255 }, { 38, 52, 40, 255 }, { 199, 230, 189, 255 },
       0.42f, 0.90f, 0.992f, 4,
-      { { -130, 0, 18 }, { 130, 0, 18 }, { 0, -100, 16 }, { 0, 100, 16 } } },
+      { { -130, 0, 18 }, { 130, 0, 18 }, { 0, -100, 16 }, { 0, 100, 16 } }, 0.8f },
+    { "ARENA", 45, 595, 88, 438, 60, 30,
+      { 214, 186, 120, 255 }, { 150, 126, 84, 255 }, { 96, 76, 48, 255 }, { 245, 232, 200, 255 },
+      0.52f, 0.86f, 0.986f, 0, { { 0, 0, 0 } }, 0.65f },
+    { "NOCHE", 45, 595, 88, 438, 60, 30,
+      { 46, 92, 72, 255 }, { 16, 22, 38, 255 }, { 8, 10, 20, 255 }, { 170, 210, 255, 255 },
+      0.42f, 0.90f, 0.992f, 0, { { 0, 0, 0 } }, 0.8f },
+    { "FUTSAL", 80, 560, 105, 415, 50, 26,
+      { 196, 150, 96, 255 }, { 60, 80, 110, 255 }, { 30, 40, 64, 255 }, { 255, 255, 255, 255 },
+      0.42f, 0.90f, 0.990f, 0, { { 0, 0, 0 } }, 0.92f },
+    { "ESPACIO", 45, 595, 88, 438, 60, 30,
+      { 62, 54, 112, 255 }, { 16, 12, 38, 255 }, { 6, 4, 18, 255 }, { 200, 190, 255, 255 },
+      0.2f, 0.955f, 0.9993f, 0, { { 0, 0, 0 } }, 0.97f },
+    { "LAVA", 45, 595, 88, 438, 60, 30,
+      { 98, 46, 40, 255 }, { 70, 24, 12, 255 }, { 26, 8, 6, 255 }, { 255, 190, 120, 255 },
+      0.42f, 0.90f, 0.992f, 4,
+      { { -90, -90, 16 }, { 90, -90, 16 }, { -90, 90, 16 }, { 90, 90, 16 } }, 0.85f },
 };
 static const Field *cur = &FIELDS[0];
 
@@ -334,10 +353,11 @@ static const Field *cur = &FIELDS[0];
 #define GDEPTH (cur->depth)
 
 #define PLAYER_R 11.0f
-#define BALL_R 9.0f
+#define BALL_R (ballR)
 #define POST_R 5.0f
 #define KICK 7.0f
 #define POWER_MULT 1.7f
+static float ballR = 9.0f;   // radio del balon (cambia con el tamano elegido)
 #define CHARGE_MS 500    // contacto necesario con el balon para el tiro especial (0,5 s)
 #define STICK 0.09f      // cuanto "acompana" la pelota al jugador en contacto
 #define CONTACT_EXTRA 26.0f  // distancia extra que cuenta como "contacto" para cargar el tiro
@@ -393,6 +413,20 @@ static bool powerOn = false;                       // tiro potente
 static bool curveOn = false;                       // tiro curvo
 static bool infiniteOn = false;                    // potente infinito (con boton, sin carga)
 
+// Ajustes de jugadores y balon (el indice 2 / NORMAL es el valor original)
+static const int SPEED_OPTS[6] = { 60, 80, 100, 120, 140, 160 };    // velocidad (%)
+static const int KICK_OPTS[6]  = { 50, 75, 100, 125, 150, 200 };    // fuerza de tiro (%)
+static const int SIZE_OPTS[6]  = { 60, 80, 100, 130, 160, 200 };    // tamano del balon (%)
+static const char *LEVEL_NAMES[5] = { "MINIMO", "BAJO", "NORMAL", "ALTO", "MAXIMO" };
+static const float ENERGY_F[5] = { 4.0f, 2.0f, 1.0f, 0.5f, 0.2f }; // friccion de la pelota
+static const float REST_M[5]   = { 0.45f, 0.75f, 1.0f, 1.2f, 1.3f }; // rebote de la pelota
+#define NTEX 8
+static const char *TEX_NAMES[NTEX] = {
+    "CLASICO", "BASQUET", "TENIS", "BEISBOL", "DORADO", "PLATA", "FUEGO", "HIELO"
+};
+static int speedIdx = 2, slideIdx = 2, kickIdx = 2, energyIdx = 2, bounceIdx = 2, sizeIdx = 2, texIdx = 0;
+static float effAccel = 0.42f, effPDamp = 0.90f, effBDamp = 0.992f, ballRest = 0.8f, kickMult = 1.0f;
+
 // Reloj
 static int remainMs = 0;
 static bool sudden = false;
@@ -433,6 +467,20 @@ static void resetPositions(void) {
 static void startMatch(void) {
     u32 type;
     cur = &FIELDS[fieldIdx];
+    {   // fisica efectiva: la cancha + los ajustes elegidos
+        float d0 = cur->pdamp;
+        float vmax = cur->accel * d0 / (1.0f - d0) * SPEED_OPTS[speedIdx] / 100.0f;
+        effPDamp = d0 + (slideIdx - 2) * 0.03f;
+        if (effPDamp < 0.70f) effPDamp = 0.70f;
+        if (effPDamp > 0.985f) effPDamp = 0.985f;
+        effAccel = vmax * (1.0f - effPDamp) / effPDamp;   // la velocidad maxima no cambia con el deslice
+        effBDamp = 1.0f - (1.0f - cur->bdamp) * ENERGY_F[energyIdx];
+        float baseRest = (cur->rest > 0) ? cur->rest : 0.8f;
+        ballRest = baseRest * REST_M[bounceIdx];
+        if (ballRest > 1.0f) ballRest = 1.0f;
+        kickMult = KICK_OPTS[kickIdx] / 100.0f;
+        ballR = 9.0f * SIZE_OPTS[sizeIdx] / 100.0f;
+    }
     for (int i = 0; i < 4; i++) {
         act[i] = (WPAD_Probe(i, &type) == WPAD_ERR_NONE);
         team[i] = i & 1; // 1 y 3 = rojo, 2 y 4 = azul
@@ -475,7 +523,7 @@ static void collide(Body *a, Body *b, float rest) {
 // El balon NO puede salir de la cancha (solo entra a los arcos)
 static void wallsBall(void) {
     Body *b = &ball;
-    float r = b->r, rest = 0.8f;
+    float r = b->r, rest = ballRest;
     bool mouth = (b->y > GT && b->y < GB);
 
     if (b->x - r < FL) {
@@ -582,7 +630,7 @@ static void stepGame(void) {
         float ax, ay;
         bool kickPressed, specPressed;
         readControls(i, &ax, &ay, &kickPressed, &specPressed);
-        if (state == ST_PLAY) { pl[i].vx += ax * cur->accel; pl[i].vy += ay * cur->accel; }
+        if (state == ST_PLAY) { pl[i].vx += ax * effAccel; pl[i].vy += ay * effAccel; }
 
         // Contacto con el balon (con 0,3 s de tolerancia si se separa un instante)
         float dx = ball.x - pl[i].x, dy = ball.y - pl[i].y;
@@ -618,7 +666,7 @@ static void stepGame(void) {
                 pw = powerOn && charged;
                 cv = curveOn && charged;
             }
-            float power = KICK * (pw ? POWER_MULT : 1.0f);
+            float power = KICK * kickMult * (pw ? POWER_MULT : 1.0f);
             ball.vx += nx * power;
             ball.vy += ny * power;
             if (cv) {
@@ -648,9 +696,9 @@ static void stepGame(void) {
             }
         }
 
-        pl[i].vx *= cur->pdamp; pl[i].vy *= cur->pdamp;
+        pl[i].vx *= effPDamp; pl[i].vy *= effPDamp;
     }
-    ball.vx *= cur->bdamp; ball.vy *= cur->bdamp;
+    ball.vx *= effBDamp; ball.vy *= effBDamp;
 
     // Efecto (curva): gira la direccion de la pelota poco a poco
     if (fabsf(ballSpin) > 0.0004f) {
@@ -674,15 +722,15 @@ static void stepGame(void) {
 
         for (int i = 0; i < 4; i++) {
             if (!act[i]) continue;
-            collide(&pl[i], &ball, 0.3f);
+            collide(&pl[i], &ball, ballRest * 0.375f);
             for (int j = i + 1; j < 4; j++)
                 if (act[j]) collide(&pl[i], &pl[j], 0.5f);
             for (int k = 0; k < 4; k++) collide(&post[k], &pl[i], 0.3f);
             for (int k = 0; k < nObs; k++) collide(&obs[k], &pl[i], 0.2f);
             wallsPlayer(&pl[i]);
         }
-        for (int k = 0; k < 4; k++) collide(&post[k], &ball, 0.8f);
-        for (int k = 0; k < nObs; k++) collide(&obs[k], &ball, 0.9f);
+        for (int k = 0; k < 4; k++) collide(&post[k], &ball, ballRest);
+        for (int k = 0; k < nObs; k++) collide(&obs[k], &ball, ballRest + 0.1f > 1.0f ? 1.0f : ballRest + 0.1f);
         wallsBall();
     }
 
@@ -940,6 +988,11 @@ static void drawFlag(int id, float cx, float cy, float r) {
         frect(fx, fy, fw, fh, 0, 0, 1, t, COL(255, 204, 0));
         frect(fx, fy, fw, fh, 0, t, 1, 2 * t, COL(0, 36, 125));
         frect(fx, fy, fw, fh, 0, 2 * t, 1, 1, COL(207, 20, 43));
+        for (int k = 0; k < 8; k++) {   // 8 estrellas en arco sobre la franja azul
+            float tt = (k - 3.5f) / 3.5f;
+            iconShape(1, cx + tt * 0.38f * fw, cy - 0.02f * fh + tt * tt * 0.06f * fh,
+                      0.08f * r, white, true);
+        }
         break;
     case 15: // Brasil
         frect(fx, fy, fw, fh, 0, 0, 1, 1, COL(0, 155, 58));
@@ -1004,11 +1057,68 @@ static void drawBadge(float cx, float cy, float sc, int team, int icon, int num,
     drawIcon(icon, cx, cy, R * 0.68f, num);
 }
 
+// Dos costuras en forma de ")(" que giran con la pelota
+static void ballSeams(float cx, float cy, float R, float ang, float t, GXColor c) {
+    float ca = cosf(ang), sa = sinf(ang);
+    for (int side = -1; side <= 1; side += 2) {
+        float px = 0, py = 0;
+        for (int k = 0; k <= 8; k++) {
+            float th = -0.8f + 1.6f * k / 8.0f;
+            float lx = side * 1.2f * R - side * 0.9f * R * cosf(th);
+            float ly = 0.9f * R * sinf(th);
+            float x = cx + lx * ca - ly * sa, y = cy + lx * sa + ly * ca;
+            if (k > 0) lineQ(px, py, x, y, t, c);
+            px = x; py = y;
+        }
+    }
+}
+
+// Dibuja la pelota con la textura elegida (R = radio)
+static void drawBallSkin(float cx, float cy, float R, int tex, float ang) {
+    float ca = cosf(ang), sa = sinf(ang);
+    switch (tex) {
+    case 1: // basquet
+        sphere(cx, cy, R, COL(250, 150, 60), COL(170, 76, 18));
+        lineQ(cx - ca * R * 0.98f, cy - sa * R * 0.98f, cx + ca * R * 0.98f, cy + sa * R * 0.98f, R * 0.14f, C_BLACK);
+        lineQ(cx + sa * R * 0.98f, cy - ca * R * 0.98f, cx - sa * R * 0.98f, cy + ca * R * 0.98f, R * 0.14f, C_BLACK);
+        ballSeams(cx, cy, R, ang, R * 0.12f, C_BLACK);
+        break;
+    case 2: // tenis
+        sphere(cx, cy, R, COL(222, 240, 80), COL(140, 168, 30));
+        ballSeams(cx, cy, R, ang, R * 0.15f, COL(250, 250, 250));
+        break;
+    case 3: // beisbol
+        sphere(cx, cy, R, COL(255, 255, 255), COL(188, 188, 194));
+        ballSeams(cx, cy, R, ang, R * 0.14f, COL(200, 30, 40));
+        break;
+    case 4: // dorado
+        sphere(cx, cy, R, COL(255, 232, 130), COL(170, 120, 18));
+        ngon(cx, cy, R * 0.38f, 5, COL(150, 104, 12), ang);
+        break;
+    case 5: // plata
+        sphere(cx, cy, R, COL(246, 250, 255), COL(112, 124, 142));
+        ngon(cx, cy, R * 0.38f, 5, COL(64, 72, 88), ang);
+        break;
+    case 6: // fuego
+        sphere(cx, cy, R, COL(255, 220, 100), COL(210, 46, 20));
+        ngon(cx, cy, R * 0.5f, 4, COL(255, 244, 160), ang);
+        break;
+    case 7: // hielo
+        sphere(cx, cy, R, COL(220, 248, 255), COL(84, 146, 204));
+        ngon(cx, cy, R * 0.5f, 6, (GXColor){ 255, 255, 255, 160 }, ang);
+        break;
+    default: // clasico
+        sphere(cx, cy, R, COL(255, 255, 255), COL(176, 180, 186));
+        ngon(cx, cy, R * 0.38f, 5, COL(45, 48, 54), ang);
+        break;
+    }
+    if (tex != 0) circle(cx - 0.35f * R, cy - 0.4f * R, 0.18f * R, (GXColor){ 255, 255, 255, 70 });
+}
+
 static void drawBall(void) {
     circle(ball.x + 2, ball.y + 3, BALL_R + 2, C_SHADOW);
     circle(ball.x, ball.y, BALL_R + 1.5f, C_BLACK);
-    sphere(ball.x, ball.y, BALL_R, COL(255, 255, 255), COL(176, 180, 186));
-    ngon(ball.x, ball.y, BALL_R * 0.38f, 5, COL(45, 48, 54), ballAng);
+    drawBallSkin(ball.x, ball.y, BALL_R, texIdx, ballAng);
 }
 
 static void drawPlayer(int i) {
@@ -1188,10 +1298,17 @@ static void drawMenu(void) {
     textCenterS(450, 2, "A: ELEGIR  HOME: SALIR", C_GREY);
 }
 
-#define OPT_ROWS 7   // 0 cancha, 1 tiempo, 2 goles, 3 potente, 4 curvo, 5 infinito, 6 empezar
+#define OPT_START 13   // fila del boton EMPEZAR (0 a 12 son ajustes)
+#define OPT_ROWS 14
+static int optScroll = 0;
 
 static const char *FIELD_DESC[NFIELDS] = {
-    "CAMPO ESTANDAR", "MAS ESPACIO", "PARTIDA RAPIDA", "SE RESBALA", "CON BOLARDOS"
+    "CAMPO ESTANDAR", "MAS ESPACIO", "PARTIDA RAPIDA", "SE RESBALA", "CON BOLARDOS",
+    "MAS FRICCION", "DE NOCHE", "PISO REBOTADOR", "SIN FRICCION", "CAMPO DE FUEGO"
+};
+static const char *OPT_LABELS[13] = {
+    "CANCHA", "TIEMPO", "GOLES", "TIRO POTENTE", "TIRO CURVO", "INFINITO",
+    "VELOCIDAD", "DESLICE", "FUERZA TIRO", "ENERGIA BALON", "REBOTE BALON", "TAMANO BALON", "TEXTURA BALON"
 };
 
 static void textC(float cx, float y, float sc, const char *str, GXColor c) {
@@ -1250,11 +1367,12 @@ static void optionRow(float y, const char *label, const char *value, bool sel, G
     rectG(x, y, 6, h, sel ? COL(255, 238, 140) : COL(186, 204, 190),
                       sel ? COL(222, 176, 40) : COL(110, 128, 116));
     rect(x + 6, y, 1, h, (GXColor){ 0, 0, 0, 90 });
-    textS(x + 18, y + (h - 21) / 2, 3, label, C_WHITE);
+    float ls = (strlen(label) >= 12) ? 2.5f : 3.0f;
+    textS(x + 18, y + (h - 7 * ls) / 2, ls, label, C_WHITE);
 
     char v[40];
     snprintf(v, sizeof(v), "< %s >", value);
-    float avail = w - 18 - textWidth(label, 3) - 40;
+    float avail = w - 18 - textWidth(label, ls) - 40;
     float vs = 3.0f;
     while (vs > 1.5f && textWidth(v, vs) > avail) vs -= 0.5f;
     float vw = textWidth(v, vs);
@@ -1264,40 +1382,126 @@ static void optionRow(float y, const char *label, const char *value, bool sel, G
     textS(x + w - 12 - vw, y + (h - 7 * vs) / 2, vs, v, vcol);
 }
 
+static void optChange(int row, int dir) {
+    switch (row) {
+    case 0:  fieldIdx = (fieldIdx + NFIELDS + dir) % NFIELDS; break;
+    case 1:  timeIdx = (timeIdx + 5 + dir) % 5; break;
+    case 2:  goalLimit = (goalLimit - 1 + 10 + dir) % 10 + 1; break;
+    case 3:  powerOn = !powerOn; break;
+    case 4:  curveOn = !curveOn; break;
+    case 5:  infiniteOn = !infiniteOn; break;
+    case 6:  speedIdx = (speedIdx + 6 + dir) % 6; break;
+    case 7:  slideIdx = (slideIdx + 5 + dir) % 5; break;
+    case 8:  kickIdx = (kickIdx + 6 + dir) % 6; break;
+    case 9:  energyIdx = (energyIdx + 5 + dir) % 5; break;
+    case 10: bounceIdx = (bounceIdx + 5 + dir) % 5; break;
+    case 11: sizeIdx = (sizeIdx + 6 + dir) % 6; break;
+    case 12: texIdx = (texIdx + NTEX + dir) % NTEX; break;
+    }
+}
+
+// Texto y color del valor de cada fila (en azul si no es el valor normal)
+static void optionText(int row, char *buf, size_t n, GXColor *col, bool sel) {
+    GXColor on = COL(120, 232, 120), off = COL(214, 120, 120), mod = COL(150, 215, 255);
+    *col = sel ? C_YELLOW : C_WHITE;
+    switch (row) {
+    case 0:  snprintf(buf, n, "%s", FIELDS[fieldIdx].name); break;
+    case 1:
+        if (TIME_OPTS[timeIdx] > 0) snprintf(buf, n, "%d:00", TIME_OPTS[timeIdx]);
+        else snprintf(buf, n, "SIN TIEMPO");
+        break;
+    case 2:  snprintf(buf, n, "%d", goalLimit); break;
+    case 3:  snprintf(buf, n, "%s", powerOn ? "SI" : "NO");    *col = powerOn ? on : off; break;
+    case 4:  snprintf(buf, n, "%s", curveOn ? "SI" : "NO");    *col = curveOn ? on : off; break;
+    case 5:  snprintf(buf, n, "%s", infiniteOn ? "SI" : "NO"); *col = infiniteOn ? on : off; break;
+    case 6:  snprintf(buf, n, "%d%%", SPEED_OPTS[speedIdx]);   if (speedIdx != 2) *col = mod; break;
+    case 7:  snprintf(buf, n, "%s", LEVEL_NAMES[slideIdx]);    if (slideIdx != 2) *col = mod; break;
+    case 8:  snprintf(buf, n, "%d%%", KICK_OPTS[kickIdx]);     if (kickIdx != 2) *col = mod; break;
+    case 9:  snprintf(buf, n, "%s", LEVEL_NAMES[energyIdx]);   if (energyIdx != 2) *col = mod; break;
+    case 10: snprintf(buf, n, "%s", LEVEL_NAMES[bounceIdx]);   if (bounceIdx != 2) *col = mod; break;
+    case 11: snprintf(buf, n, "%d%%", SIZE_OPTS[sizeIdx]);     if (sizeIdx != 2) *col = mod; break;
+    case 12: snprintf(buf, n, "%s", TEX_NAMES[texIdx]);        if (texIdx != 0) *col = mod; break;
+    default: buf[0] = 0; break;
+    }
+}
+
 static void drawOptions(void) {
     menuBackground();
     textCenterS(14, 6, "PARTIDA", C_WHITE);
+    GXColor on = COL(120, 232, 120), off = COL(214, 120, 120), mod = COL(150, 215, 255);
 
-    char t[24], g[8];
-    if (TIME_OPTS[timeIdx] > 0) snprintf(t, sizeof(t), "%d:00", TIME_OPTS[timeIdx]);
-    else snprintf(t, sizeof(t), "SIN TIEMPO");
-    snprintf(g, sizeof(g), "%d", goalLimit);
+    // lista de ajustes: se ven 6 filas y se desplaza
+    if (optSel < OPT_START) {
+        if (optSel < optScroll) optScroll = optSel;
+        if (optSel > optScroll + 5) optScroll = optSel - 5;
+    }
+    for (int i = 0; i < 6; i++) {
+        int row = optScroll + i;
+        char v[24];
+        GXColor vc;
+        optionText(row, v, sizeof(v), &vc, optSel == row);
+        optionRow(68 + i * 44, OPT_LABELS[row], v, optSel == row, vc);
+    }
+    // barra de desplazamiento a la izquierda
+    float th = 260.0f * 6 / 13;
+    rect(7, 68, 9, 260, (GXColor){ 0, 0, 0, 110 });
+    rectG(8, 68 + optScroll * (260 - th) / 7, 7, th, COL(232, 242, 228), COL(150, 168, 150));
 
-    GXColor on = COL(120, 232, 120), off = COL(214, 120, 120);
-    optionRow(68,  "CANCHA", FIELDS[fieldIdx].name, optSel == 0, optSel == 0 ? C_YELLOW : C_WHITE);
-    optionRow(112, "TIEMPO", t, optSel == 1, optSel == 1 ? C_YELLOW : C_WHITE);
-    optionRow(156, "GOLES", g, optSel == 2, optSel == 2 ? C_YELLOW : C_WHITE);
-    optionRow(200, "TIRO POTENTE", powerOn ? "SI" : "NO", optSel == 3, powerOn ? on : off);
-    optionRow(244, "TIRO CURVO", curveOn ? "SI" : "NO", optSel == 4, curveOn ? on : off);
-    optionRow(288, "INFINITO", infiniteOn ? "SI" : "NO", optSel == 5, infiniteOn ? on : off);
-
-    // tarjeta con la vista previa de la cancha
+    // tarjeta de la derecha: cancha o balon segun la fila
+    bool ballRows = (optSel >= 9 && optSel <= 12);
+    bool playerRows = (optSel >= 6 && optSel <= 8);
+    const Field *f = &FIELDS[fieldIdx];
+    char l[32];
     rect(417, 66, 206, 264, C_BLACK);
     rect(420, 69, 200, 258, optSel == 0 ? C_YELLOW : COL(128, 150, 132));
     rectG(424, 72, 192, 252, COL(112, 132, 118), COL(54, 68, 60));
     rectG(424, 72, 192, 70, (GXColor){ 255, 255, 255, 34 }, (GXColor){ 255, 255, 255, 0 });
     rect(430, 78, 180, 120, C_BLACK);
-    fieldPreview(&FIELDS[fieldIdx], 432, 80, 176, 116);
+    if (ballRows) {
+        // jugador de referencia y balon al mismo tamano relativo
+        rectG(432, 80, 176, 116, shade(f->grass, 1.05f), shade(f->grass, 0.82f));
+        float ps = 1.8f;
+        drawBadge(474, 140, ps, 0, iconIdx[0], pnum[0], false);
+        float br = 9.0f * SIZE_OPTS[sizeIdx] / 100.0f * ps;
+        circle(570, 143, br + 2, C_SHADOW);
+        circle(570, 140, br + 1.5f, C_BLACK);
+        drawBallSkin(570, 140, br, texIdx, 0.6f);
+    } else {
+        fieldPreview(f, 432, 80, 176, 116);
+    }
     rectG(432, 80, 176, 16, (GXColor){ 0, 0, 0, 90 }, (GXColor){ 0, 0, 0, 0 });
     bevel(432, 80, 176, 116, (GXColor){ 0, 0, 0, 120 }, (GXColor){ 255, 255, 255, 70 });
-    textC(520, 204, 3, FIELDS[fieldIdx].name, C_WHITE);
-    textC(520, 228, 2, FIELD_DESC[fieldIdx], C_LINE);
+    if (ballRows) {
+        textC(520, 204, 3, TEX_NAMES[texIdx], C_WHITE);
+        textC(520, 228, 2, "TEXTURA DEL BALON", C_LINE);
+    } else {
+        textC(520, 204, 3, f->name, C_WHITE);
+        textC(520, 228, 2, FIELD_DESC[fieldIdx], C_LINE);
+    }
     rect(436, 250, 168, 2, (GXColor){ 199, 230, 189, 70 });
     rect(436, 252, 168, 1, (GXColor){ 0, 0, 0, 90 });
-    textC(520, 258, 2, "TIROS ESPECIALES", C_GREY);
-    textC(520, 276, 2, powerOn ? "POTENTE: SI" : "POTENTE: NO", powerOn ? on : off);
-    textC(520, 292, 2, curveOn ? "CURVO: SI" : "CURVO: NO", curveOn ? on : off);
-    textC(520, 308, 2, infiniteOn ? "INFINITO: SI" : "INFINITO: NO", infiniteOn ? on : off);
+    if (ballRows) {
+        textC(520, 258, 2, "BALON", C_GREY);
+        snprintf(l, sizeof(l), "ENERGIA: %s", LEVEL_NAMES[energyIdx]);
+        textC(520, 276, 2, l, energyIdx != 2 ? mod : C_WHITE);
+        snprintf(l, sizeof(l), "REBOTE: %s", LEVEL_NAMES[bounceIdx]);
+        textC(520, 292, 2, l, bounceIdx != 2 ? mod : C_WHITE);
+        snprintf(l, sizeof(l), "TAMANO: %d%%", SIZE_OPTS[sizeIdx]);
+        textC(520, 308, 2, l, sizeIdx != 2 ? mod : C_WHITE);
+    } else if (playerRows) {
+        textC(520, 258, 2, "JUGADORES", C_GREY);
+        snprintf(l, sizeof(l), "VELOCIDAD: %d%%", SPEED_OPTS[speedIdx]);
+        textC(520, 276, 2, l, speedIdx != 2 ? mod : C_WHITE);
+        snprintf(l, sizeof(l), "DESLICE: %s", LEVEL_NAMES[slideIdx]);
+        textC(520, 292, 2, l, slideIdx != 2 ? mod : C_WHITE);
+        snprintf(l, sizeof(l), "FUERZA: %d%%", KICK_OPTS[kickIdx]);
+        textC(520, 308, 2, l, kickIdx != 2 ? mod : C_WHITE);
+    } else {
+        textC(520, 258, 2, "TIROS ESPECIALES", C_GREY);
+        textC(520, 276, 2, powerOn ? "POTENTE: SI" : "POTENTE: NO", powerOn ? on : off);
+        textC(520, 292, 2, curveOn ? "CURVO: SI" : "CURVO: NO", curveOn ? on : off);
+        textC(520, 308, 2, infiniteOn ? "INFINITO: SI" : "INFINITO: NO", infiniteOn ? on : off);
+    }
 
     if (optSel == 5) {
         textCenterS(333, 1.5f, "BOTON: WIIMOTE 1   NUNCHUK C O B   CLASSIC B", C_YELLOW);
@@ -1305,11 +1509,14 @@ static void drawOptions(void) {
         else if (powerOn)       textCenterS(348, 1.5f, "LANZA EL TIRO POTENTE SIN CARGAR", C_WHITE);
         else if (curveOn)       textCenterS(348, 1.5f, "LANZA EL TIRO CURVO SIN CARGAR", C_WHITE);
         else                    textCenterS(348, 1.5f, "ACTIVA TIRO POTENTE Y O TIRO CURVO PARA USARLO", COL(255, 170, 150));
-    } else
+    } else if (optSel >= 6 && optSel <= 12) {
+        textCenterS(338, 2, "EN AZUL: DISTINTO DEL VALOR NORMAL", mod);
+    } else {
         textCenterS(338, 2, "TIROS ESPECIALES: 0.5 S DE CONTACTO",
                     (powerOn || curveOn) ? C_YELLOW : C_GREY);
+    }
 
-    button(366, "EMPEZAR", optSel == 6);
+    button(366, "EMPEZAR", optSel == OPT_START);
     textCenterS(436, 2, "ARRIBA ABAJO: MOVER  A: SIGUIENTE  B: ANTERIOR", C_GREY);
     textCenterS(452, 2, "HOME: VOLVER AL MENU", C_GREY);
 }
@@ -1581,7 +1788,7 @@ int main(void) {
             if ((down & (WPAD_BUTTON_UP | WPAD_BUTTON_RIGHT)) && menuSel > 0) menuSel--;
             if ((down & (WPAD_BUTTON_DOWN | WPAD_BUTTON_LEFT)) && menuSel < 2) menuSel++;
             if (down & (WPAD_BUTTON_A | WPAD_BUTTON_1 | WPAD_BUTTON_2)) {
-                if (menuSel == 0) { state = ST_OPT; optSel = 6; }            // JUGAR abre la partida
+                if (menuSel == 0) { state = ST_OPT; optSel = OPT_START; }            // JUGAR abre la partida
                 else if (menuSel == 1) { state = ST_CUST; custFocus = 0; custEdit = false; }
                 else running = false;
             }
@@ -1596,26 +1803,10 @@ int main(void) {
             if ((down & (WPAD_BUTTON_UP | WPAD_BUTTON_RIGHT)) && optSel > 0) optSel--;
             if ((down & (WPAD_BUTTON_DOWN | WPAD_BUTTON_LEFT)) && optSel < OPT_ROWS - 1) optSel++;
             if (down & (WPAD_BUTTON_A | WPAD_BUTTON_2)) {
-                switch (optSel) {
-                    case 0: fieldIdx = (fieldIdx + 1) % NFIELDS; break;
-                    case 1: timeIdx = (timeIdx + 1) % 5; break;
-                    case 2: goalLimit = goalLimit % 10 + 1; break;
-                    case 3: powerOn = !powerOn; break;
-                    case 4: curveOn = !curveOn; break;
-                    case 5: infiniteOn = !infiniteOn; break;
-                    case 6: startMatch(); break;
-                }
+                if (optSel == OPT_START) startMatch(); else optChange(optSel, +1);
             }
             if (down & (WPAD_BUTTON_B | WPAD_BUTTON_1)) {
-                switch (optSel) {
-                    case 0: fieldIdx = (fieldIdx + NFIELDS - 1) % NFIELDS; break;
-                    case 1: timeIdx = (timeIdx + 4) % 5; break;
-                    case 2: goalLimit = (goalLimit + 8) % 10 + 1; break;
-                    case 3: powerOn = !powerOn; break;
-                    case 4: curveOn = !curveOn; break;
-                    case 5: infiniteOn = !infiniteOn; break;
-                    case 6: state = ST_MENU; break;
-                }
+                if (optSel == OPT_START) state = ST_MENU; else optChange(optSel, -1);
             }
             if (down & WPAD_BUTTON_HOME) state = ST_MENU;
             if (state == ST_OPT) drawOptions();

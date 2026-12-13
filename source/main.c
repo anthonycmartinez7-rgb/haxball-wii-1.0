@@ -368,6 +368,7 @@ static const char *ICON_NAMES[NICONS] = {
 };
 static const char CHARSET[] = " ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789";
 static int iconIdx[4] = { 0, 0, 0, 0 };
+static int pnum[4] = { 1, 2, 3, 4 };      // numero de camiseta (1 a 12)
 static char pname[4][9] = { "        ", "        ", "        ", "        " };
 static int custPlayer = 0, custFocus = 0, custCursor = 0;
 static bool custEdit = false;
@@ -379,7 +380,8 @@ static void trimName(int p, char *out) {   // out: 9 bytes
     int n = 8;
     while (n > 0 && out[n - 1] == ' ') out[--n] = 0;
 }
-static bool kickPow[4];   // la patada pendiente se pidio con el boton de potente infinito
+static bool reqPow[4], reqCur[4];   // tiros infinitos pedidos con su boton (potente / curvo)
+static int specWait[4];             // cuadros de espera por si se pulsan los dos botones a la vez
 
 // Opciones de partida
 static const int TIME_OPTS[5] = { 3, 4, 5, 6, 0 }; // minutos, 0 = sin tiempo
@@ -421,7 +423,8 @@ static void resetPositions(void) {
         kickCool[i] = 0;
         contactMs[i] = graceMs[i] = kickBuf[i] = 0;
         kickSpec[i] = false;
-        kickPow[i] = false;
+        reqPow[i] = reqCur[i] = false;
+        specWait[i] = 0;
     }
     ball.x = CX; ball.y = CY; ball.vx = ball.vy = 0;
     ballSpin = 0;
@@ -512,18 +515,19 @@ static void stickXY(float ang, float mag, float *x, float *y) {
 }
 
 // Lee el control del jugador i: Wiimote horizontal, Wiimote + Nunchuk o Classic Controller
-static void readControls(int i, float *ax, float *ay, bool *kick, bool *powerBtn) {
+static void readControls(int i, float *ax, float *ay, bool *kick, bool *powBtn, bool *curBtn) {
     u32 h = WPAD_ButtonsHeld(i), dn = WPAD_ButtonsDown(i);
     u32 type = 0;
     WPAD_Probe(i, &type);
     float x = 0, y = 0;
-    u32 kmask, pmask;
+    u32 kmask, pmask, cmask;   // patada normal, potente infinito, curvo infinito
 
     if (type == EXPT_NUNCHUK) {
         WPADData *wd = WPAD_Data(i);
         if (wd) stickXY(wd->exp.nunchuk.js.ang, wd->exp.nunchuk.js.mag, &x, &y);
-        kmask = WPAD_BUTTON_A | WPAD_BUTTON_B | WPAD_NUNCHUK_BUTTON_Z | WPAD_NUNCHUK_BUTTON_C;
-        pmask = WPAD_NUNCHUK_BUTTON_C | WPAD_BUTTON_B;           // potente infinito: C o B
+        kmask = WPAD_BUTTON_A | WPAD_NUNCHUK_BUTTON_Z;
+        pmask = WPAD_NUNCHUK_BUTTON_C;                 // potente: C
+        cmask = WPAD_BUTTON_B;                         // curvo: B
     } else if (type == EXPT_CLASSIC) {
         WPADData *wd = WPAD_Data(i);
         if (wd) stickXY(wd->exp.classic.ljs.ang, wd->exp.classic.ljs.mag, &x, &y);
@@ -533,22 +537,27 @@ static void readControls(int i, float *ax, float *ay, bool *kick, bool *powerBtn
         if (h & WPAD_CLASSIC_BUTTON_DOWN)  y += 1.0f;
         float m = sqrtf(x * x + y * y);
         if (m > 1.0f) { x /= m; y /= m; }
-        kmask = WPAD_CLASSIC_BUTTON_A | WPAD_CLASSIC_BUTTON_B | WPAD_CLASSIC_BUTTON_X |
-                WPAD_CLASSIC_BUTTON_Y | WPAD_CLASSIC_BUTTON_ZL | WPAD_CLASSIC_BUTTON_ZR |
-                WPAD_CLASSIC_BUTTON_FULL_L | WPAD_CLASSIC_BUTTON_FULL_R;
-        pmask = WPAD_CLASSIC_BUTTON_B | WPAD_CLASSIC_BUTTON_Y;   // potente infinito: B o Y
+        kmask = WPAD_CLASSIC_BUTTON_A | WPAD_CLASSIC_BUTTON_X | WPAD_CLASSIC_BUTTON_ZL |
+                WPAD_CLASSIC_BUTTON_ZR | WPAD_CLASSIC_BUTTON_FULL_L | WPAD_CLASSIC_BUTTON_FULL_R;
+        pmask = WPAD_CLASSIC_BUTTON_B;                 // potente: B
+        cmask = WPAD_CLASSIC_BUTTON_Y;                 // curvo: Y
     } else {
         // Wiimote sola en horizontal (1 y 2 a la derecha)
         //   WPAD ARRIBA = izquierda | ABAJO = derecha | DERECHA = arriba | IZQUIERDA = abajo
         x = ((h & WPAD_BUTTON_DOWN) ? 1.f : 0.f) - ((h & WPAD_BUTTON_UP) ? 1.f : 0.f);
         y = ((h & WPAD_BUTTON_LEFT) ? 1.f : 0.f) - ((h & WPAD_BUTTON_RIGHT) ? 1.f : 0.f);
         if (x != 0 && y != 0) { x *= 0.7071f; y *= 0.7071f; }
-        kmask = WPAD_BUTTON_A | WPAD_BUTTON_B | WPAD_BUTTON_1 | WPAD_BUTTON_2;
-        pmask = WPAD_BUTTON_1 | WPAD_BUTTON_2;                   // potente infinito: 1 o 2
+        kmask = WPAD_BUTTON_A | WPAD_BUTTON_B;
+        pmask = WPAD_BUTTON_1;                         // potente: 1
+        cmask = WPAD_BUTTON_2;                         // curvo: 2
     }
+    // Sin INFINITO, los botones especiales funcionan como patada normal
+    if (!infiniteOn) { kmask |= pmask | cmask; pmask = 0; cmask = 0; }
+
     *ax = x; *ay = y;
     *kick = (dn & kmask) != 0;
-    *powerBtn = (dn & pmask) != 0;
+    *powBtn = (dn & pmask) != 0;
+    *curBtn = (dn & cmask) != 0;
 }
 
 // Botones recien pulsados para los menus (traduce Nunchuk y Classic a botones de Wiimote)
@@ -574,8 +583,8 @@ static void stepGame(void) {
     for (int i = 0; i < 4; i++) {
         if (!act[i]) continue;
         float ax, ay;
-        bool kickPressed, powerPressed;
-        readControls(i, &ax, &ay, &kickPressed, &powerPressed);
+        bool kickPressed, powPressed, curPressed;
+        readControls(i, &ax, &ay, &kickPressed, &powPressed, &curPressed);
         if (state == ST_PLAY) { pl[i].vx += ax * cur->accel; pl[i].vy += ay * cur->accel; }
 
         // Contacto con el balon (con 0,3 s de tolerancia si se separa un instante)
@@ -595,19 +604,27 @@ static void stepGame(void) {
 
         // Patada al pulsar (con un pequeno margen de 6 cuadros)
         if (kickCool[i] > 0) kickCool[i]--;
-        if (kickPressed) { kickBuf[i] = 6; kickPow[i] = infiniteOn && powerPressed; }
-        else if (kickBuf[i] > 0) kickBuf[i]--;
+        if (specWait[i] > 0) specWait[i]--;
+        if (powPressed || curPressed) {
+            // tiros infinitos: cada uno con su boton; si se pulsan juntos salen los dos
+            if (kickBuf[i] == 0) { reqPow[i] = false; reqCur[i] = false; }
+            if (powPressed) reqPow[i] = true;
+            if (curPressed) reqCur[i] = true;
+            kickBuf[i] = 6;
+            specWait[i] = (reqPow[i] && reqCur[i]) ? 0 : 3;   // espera un instante por si llega el otro boton
+        } else if (kickPressed) {
+            kickBuf[i] = 6; reqPow[i] = false; reqCur[i] = false; specWait[i] = 0;
+        } else if (kickBuf[i] > 0) kickBuf[i]--;
 
-        if (kickBuf[i] > 0 && kickCool[i] == 0 && d < PLAYER_R + BALL_R + KICK_REACH && d > 0.001f) {
+        if (kickBuf[i] > 0 && specWait[i] == 0 && kickCool[i] == 0 && d < PLAYER_R + BALL_R + KICK_REACH && d > 0.001f) {
             float nx = dx / d, ny = dy / d;
             // Tiros especiales: solo con 0,5 s de contacto seguido
             bool charged = (contactMs[i] >= CHARGE_MS);
             bool pw, cv;
-            if (kickPow[i]) {
-                // INFINITO: el boton dedicado lanza los tiros activados SIN cargar
-                // (si no hay ninguno activado, sale el potente)
-                pw = powerOn || !curveOn;
-                cv = curveOn;
+            if (reqPow[i] || reqCur[i]) {
+                // INFINITO: cada boton lanza su tiro sin cargar (los dos juntos = ambos)
+                pw = reqPow[i];
+                cv = reqCur[i];
             } else {
                 pw = powerOn && charged;
                 cv = curveOn && charged;
@@ -629,7 +646,8 @@ static void stepGame(void) {
             kickSpec[i] = pw || cv;
             kickCool[i] = 10;
             kickBuf[i] = 0;
-            kickPow[i] = false;
+            reqPow[i] = false;
+            reqCur[i] = false;
             contactMs[i] = 0;
             graceMs[i] = 0;
         }
@@ -846,9 +864,10 @@ static void iconShape(int id, float cx, float cy, float r, GXColor c) {
 // id 0 = numero del jugador, 7 = balon, 1 a 6 = formas blancas con sombra
 static void drawIcon(int id, float cx, float cy, float r, int num) {
     if (id == 0) {
-        char n[2] = { (char)('1' + num), 0 };
-        float s = r * 0.2f;
-        text(cx - 2.5f * s, cy - 3.5f * s, s, n, C_BLACK);
+        char n[4];
+        snprintf(n, sizeof(n), "%d", num);
+        float s = r * (num >= 10 ? 0.17f : 0.2f);
+        text(cx - textWidth(n, s) / 2, cy - 3.5f * s, s, n, C_BLACK);
         return;
     }
     if (id == 7) {
@@ -907,7 +926,7 @@ static void drawPlayer(int i) {
 
     circle(x, y, PLAYER_R + 1.5f, C_BLACK);
     sphere(x, y, PLAYER_R, shade(tc, 1.35f), shade(tc, 0.72f));
-    drawIcon(iconIdx[i], x, y, PLAYER_R * 0.68f, i);
+    drawIcon(iconIdx[i], x, y, PLAYER_R * 0.68f, pnum[i]);
 
     // nombre del jugador
     char nm[9];
@@ -951,7 +970,7 @@ static void drawHud(void) {
     textS(628 - textWidth("HOME: MENU", 2), 452, 2, "HOME: MENU", C_LINE);
     if (powerOn || curveOn || infiniteOn) {
         const char *m;
-        if (infiniteOn) m = curveOn ? "INFINITO Y CURVO" : "POTENTE INFINITO";
+        if (infiniteOn) m = (powerOn || curveOn) ? "INFINITO Y CARGADOS" : "TIROS INFINITOS";
         else if (powerOn && curveOn) m = "POTENTE Y CURVO";
         else if (powerOn) m = "TIRO POTENTE";
         else m = "TIRO CURVO";
@@ -1167,9 +1186,10 @@ static void drawOptions(void) {
     textC(520, 292, 2, curveOn ? "CURVO: SI" : "CURVO: NO", curveOn ? on : off);
     textC(520, 308, 2, infiniteOn ? "INFINITO: SI" : "INFINITO: NO", infiniteOn ? on : off);
 
-    if (optSel == 5)
-        textCenterS(338, 2, "BOTON: WIIMOTE 1 2  NUNCHUK C B  CLASSIC B Y", C_YELLOW);
-    else
+    if (optSel == 5) {
+        textCenterS(333, 1.5f, "WIIMOTE: 1 POTENTE  2 CURVO  JUNTOS: LOS DOS", C_YELLOW);
+        textCenterS(348, 1.5f, "NUNCHUK: C POTENTE  B CURVO   CLASSIC: B POTENTE  Y CURVO", C_YELLOW);
+    } else
         textCenterS(338, 2, "TIROS ESPECIALES: 0.5 S DE CONTACTO",
                     (powerOn || curveOn) ? C_YELLOW : C_GREY);
 
@@ -1255,6 +1275,7 @@ static void updateCust(u32 down, u32 nav) {
     }
     if (home) { state = ST_MENU; return; }
 
+    // secciones: 0 pestanas, 1 iconos, 2 numero, 3 nombre, 4 volver
     switch (custFocus) {
     case 0: // pestanas de jugador
         if (nav & NAV_L) custPlayer = (custPlayer + 3) % 4;
@@ -1271,20 +1292,27 @@ static void updateCust(u32 down, u32 nav) {
         if (a) custFocus = 2;
         if (b) custFocus = 0;
         break; }
-    case 2: // barra de nombre
+    case 2: // numero del jugador (1 a 12); al cambiarlo se muestra el icono NUMERO
+        if (nav & NAV_L) { pnum[custPlayer] = (pnum[custPlayer] > 1) ? pnum[custPlayer] - 1 : 12; iconIdx[custPlayer] = 0; }
+        if (nav & NAV_R) { pnum[custPlayer] = (pnum[custPlayer] < 12) ? pnum[custPlayer] + 1 : 1; iconIdx[custPlayer] = 0; }
         if (nav & NAV_U) custFocus = 1;
-        if (nav & NAV_D) custFocus = 3;
+        if ((nav & NAV_D) || a) custFocus = 3;
+        if (b) custFocus = 1;
+        break;
+    case 3: // barra de nombre
+        if (nav & NAV_U) custFocus = 2;
+        if (nav & NAV_D) custFocus = 4;
         if (a) {
             custEdit = true;
             custCursor = 7;
             for (int k = 0; k < 8; k++) if (nm[k] == ' ') { custCursor = k; break; }
         }
-        if (b) custFocus = 1;
-        break;
-    case 3: // volver
-        if (nav & NAV_U) custFocus = 2;
-        if (a) state = ST_MENU;
         if (b) custFocus = 2;
+        break;
+    case 4: // volver
+        if (nav & NAV_U) custFocus = 3;
+        if (a) state = ST_MENU;
+        if (b) custFocus = 3;
         break;
     }
 }
@@ -1316,19 +1344,19 @@ static void drawCust(void) {
     // tarjeta de vista previa
     char nm[9];
     trimName(custPlayer, nm);
-    rect(17, 59, 206, 238, C_BLACK);
-    rect(20, 62, 200, 232, frameOff);
-    rectG(23, 65, 194, 226, COL(112, 132, 118), COL(54, 68, 60));
+    rect(17, 59, 206, 220, C_BLACK);
+    rect(20, 62, 200, 214, frameOff);
+    rectG(23, 65, 194, 208, COL(112, 132, 118), COL(54, 68, 60));
     rectG(23, 65, 194, 70, (GXColor){ 255, 255, 255, 34 }, (GXColor){ 255, 255, 255, 0 });
-    drawBadge(120, 150, 3.3f, custPlayer & 1, iconIdx[custPlayer], custPlayer, true);
-    if (nm[0]) textS(120 - textWidth(nm, 3) / 2, 232, 3, nm, C_WHITE);
-    else textS(120 - textWidth("SIN NOMBRE", 2) / 2, 237, 2, "SIN NOMBRE", C_GREY);
-    textS(120 - textWidth((custPlayer & 1) ? "EQUIPO AZUL" : "EQUIPO ROJO", 2) / 2, 264, 2,
+    drawBadge(120, 138, 3.0f, custPlayer & 1, iconIdx[custPlayer], pnum[custPlayer], true);
+    if (nm[0]) textS(120 - textWidth(nm, 3) / 2, 206, 3, nm, C_WHITE);
+    else textS(120 - textWidth("SIN NOMBRE", 2) / 2, 210, 2, "SIN NOMBRE", C_GREY);
+    textS(120 - textWidth((custPlayer & 1) ? "EQUIPO AZUL" : "EQUIPO ROJO", 2) / 2, 242, 2,
           (custPlayer & 1) ? "EQUIPO AZUL" : "EQUIPO ROJO", (custPlayer & 1) ? C_BLUE : C_RED);
 
-    // cuadricula de iconos
+    // cuadricula de iconos (con su nombre debajo)
     for (int k = 0; k < NICONS; k++) {
-        float x = 236 + (k % 4) * 98, y = 62 + (k / 4) * 98, w = 90, h = 90;
+        float x = 236 + (k % 4) * 98, y = 62 + (k / 4) * 88, w = 90, h = 80;
         bool sel = (iconIdx[custPlayer] == k);
         bool focus = sel && custFocus == 1;
         rect(x - 3, y - 3, w + 6, h + 6, C_BLACK);
@@ -1336,38 +1364,55 @@ static void drawCust(void) {
         rectG(x, y, w, h, sel ? COL(122, 142, 126) : COL(84, 100, 90), sel ? COL(60, 74, 64) : COL(40, 50, 44));
         rectG(x, y, w, h / 2, (GXColor){ 255, 255, 255, 40 }, (GXColor){ 255, 255, 255, 5 });
         bevel(x, y, w, h, (GXColor){ 255, 255, 255, 70 }, (GXColor){ 0, 0, 0, 90 });
-        drawBadge(x + w / 2, y + h / 2, 2.3f, custPlayer & 1, k, custPlayer, false);
+        drawBadge(x + w / 2, y + 33, 2.0f, custPlayer & 1, k, pnum[custPlayer], false);
+        textS(x + (w - textWidth(ICON_NAMES[k], 1.5f)) / 2, y + 64, 1.5f, ICON_NAMES[k],
+              focus ? C_YELLOW : C_WHITE);
     }
-    const char *iname = ICON_NAMES[iconIdx[custPlayer]];
-    textS(428 - textWidth(iname, 3) / 2, 262, 3, iname, custFocus == 1 ? C_YELLOW : C_WHITE);
+
+    // fila del numero de jugador (1 a 12)
+    {
+        float x = 236, y = 238, w = 384, h = 36;
+        bool focus = (custFocus == 2);
+        rect(x - 3, y - 3, w + 6, h + 6, C_BLACK);
+        rect(x - 1, y - 1, w + 2, h + 2, focus ? C_YELLOW : frameOff);
+        rectG(x, y, w, h, focus ? COL(112, 130, 116) : COL(70, 84, 76), focus ? COL(52, 66, 56) : COL(34, 44, 38));
+        rectG(x, y, w, h / 2, (GXColor){ 255, 255, 255, 46 }, (GXColor){ 255, 255, 255, 6 });
+        bevel(x, y, w, h, (GXColor){ 255, 255, 255, 70 }, (GXColor){ 0, 0, 0, 90 });
+        rectG(x, y, 6, h, focus ? COL(255, 238, 140) : COL(186, 204, 190), focus ? COL(222, 176, 40) : COL(110, 128, 116));
+        textS(x + 18, y + 8, 3, "NUMERO", C_WHITE);
+        char v[16];
+        snprintf(v, sizeof(v), "< %d >", pnum[custPlayer]);
+        textS(x + w - 14 - textWidth(v, 3), y + 8, 3, v, focus ? C_YELLOW : C_WHITE);
+    }
 
     // barra de nombre
-    float by = 306;
-    textS(24, by + 12, 3, "NOMBRE", C_WHITE);
+    float by = 290;
+    textS(24, by + 10, 3, "NOMBRE", C_WHITE);
     for (int k = 0; k < 8; k++) {
-        float x = 190 + k * 54, w = 50, h = 46;
+        float x = 190 + k * 54, w = 50, h = 40;
         bool cur = custEdit && k == custCursor;
         rect(x - 2, by - 2, w + 4, h + 4, C_BLACK);
-        rect(x - 1, by - 1, w + 2, h + 2, cur ? C_YELLOW : (custFocus == 2 ? C_YELLOW : frameOff));
+        rect(x - 1, by - 1, w + 2, h + 2, cur ? C_YELLOW : (custFocus == 3 ? C_YELLOW : frameOff));
         rectG(x, by, w, h, COL(22, 30, 26), COL(50, 62, 54));
         if (cur) rect(x, by, w, h, (GXColor){ 250, 215, 70, 50 });
         bevel(x, by, w, h, (GXColor){ 0, 0, 0, 130 }, (GXColor){ 255, 255, 255, 60 });
         char ch[2] = { pname[custPlayer][k], 0 };
-        if (ch[0] != ' ') textS(x + (w - 20) / 2, by + (h - 28) / 2, 4, ch, C_WHITE);
-        else rect(x + 14, by + h - 12, 22, 3, (GXColor){ 255, 255, 255, 70 });
-        if (cur && ((uiFrame / 20) & 1)) rect(x + 8, by + h - 7, 34, 4, C_YELLOW);
+        if (ch[0] != ' ') textS(x + (w - 15) / 2, by + (h - 21) / 2, 3, ch, C_WHITE);
+        else rect(x + 14, by + h - 11, 22, 3, (GXColor){ 255, 255, 255, 70 });
+        if (cur && ((uiFrame / 20) & 1)) rect(x + 8, by + h - 6, 34, 4, C_YELLOW);
     }
 
-    button(364, "VOLVER", custFocus == 3);
+    button(352, "VOLVER", custFocus == 4);
 
     const char *h1, *h2;
     if (custEdit)               { h1 = "IZQ DER: MOVER  ARRIBA ABAJO: LETRA"; h2 = "A: LISTO  B: BORRAR  HOME: SALIR"; }
     else if (custFocus == 0)    { h1 = "IZQUIERDA DERECHA: ELEGIR JUGADOR";    h2 = "ABAJO: ICONOS  HOME: VOLVER"; }
     else if (custFocus == 1)    { h1 = "MUEVE PARA ELEGIR EL ICONO";           h2 = "A: SIGUIENTE  B: JUGADORES  HOME: VOLVER"; }
-    else if (custFocus == 2)    { h1 = "A: ESCRIBIR EL NOMBRE";                h2 = "ARRIBA ABAJO: CAMBIAR DE SECCION"; }
+    else if (custFocus == 2)    { h1 = "IZQUIERDA DERECHA: NUMERO DEL 1 AL 12"; h2 = "ARRIBA ABAJO: CAMBIAR DE SECCION"; }
+    else if (custFocus == 3)    { h1 = "A: ESCRIBIR EL NOMBRE";                h2 = "ARRIBA ABAJO: CAMBIAR DE SECCION"; }
     else                        { h1 = "A: VOLVER AL MENU";                    h2 = "ARRIBA: SECCION ANTERIOR"; }
-    textCenterS(436, 2, h1, C_WHITE);
-    textCenterS(454, 2, h2, C_GREY);
+    textCenterS(430, 2, h1, C_WHITE);
+    textCenterS(448, 2, h2, C_GREY);
 }
 
 // ------------------------------------------------------------------

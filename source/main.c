@@ -139,28 +139,51 @@ static void rectG(float x, float y, float w, float h, GXColor top, GXColor bot) 
 static void rect(float x, float y, float w, float h, GXColor c) { rectG(x, y, w, h, c, c); }
 
 #define SEGS 28
-static void circle(float cx, float cy, float r, GXColor c) {
-    GX_Begin(GX_TRIANGLEFAN, GX_VTXFMT0, SEGS + 2);
-    GX_Position2f32(cx, cy); GX_Color4u8(c.r, c.g, c.b, c.a);
-    for (int i = 0; i <= SEGS; i++) {
-        float a = 2.0f * (float)M_PI * i / SEGS;
-        GX_Position2f32(cx + cosf(a) * r, cy + sinf(a) * r);
+static int segFor(float r) {          // mas segmentos cuanto mas grande es el circulo
+    int n = 20 + (int)(r * 0.8f);
+    return n > 72 ? 72 : n;
+}
+
+// Borde suave: una franja de pocos pixeles que se desvanece (quita el efecto de escalera)
+static void softRim(float cx, float cy, float r, float w, GXColor c, int n) {
+    GX_Begin(GX_TRIANGLESTRIP, GX_VTXFMT0, 2 * (n + 1));
+    for (int i = 0; i <= n; i++) {
+        float a = 2.0f * (float)M_PI * i / n;
+        float ca = cosf(a), sa = sinf(a);
+        GX_Position2f32(cx + ca * r, cy + sa * r);
         GX_Color4u8(c.r, c.g, c.b, c.a);
+        GX_Position2f32(cx + ca * (r + w), cy + sa * (r + w));
+        GX_Color4u8(c.r, c.g, c.b, 0);
     }
     GX_End();
 }
 
+static void circle(float cx, float cy, float r, GXColor c) {
+    int n = segFor(r);
+    GX_Begin(GX_TRIANGLEFAN, GX_VTXFMT0, n + 2);
+    GX_Position2f32(cx, cy); GX_Color4u8(c.r, c.g, c.b, c.a);
+    for (int i = 0; i <= n; i++) {
+        float a = 2.0f * (float)M_PI * i / n;
+        GX_Position2f32(cx + cosf(a) * r, cy + sinf(a) * r);
+        GX_Color4u8(c.r, c.g, c.b, c.a);
+    }
+    GX_End();
+    softRim(cx, cy, r, 1.2f, c, n);
+}
+
 // Esfera con volumen: centro claro desplazado hacia arriba-izquierda, borde oscuro
 static void sphere(float cx, float cy, float r, GXColor light, GXColor dark) {
-    GX_Begin(GX_TRIANGLEFAN, GX_VTXFMT0, SEGS + 2);
+    int n = segFor(r);
+    GX_Begin(GX_TRIANGLEFAN, GX_VTXFMT0, n + 2);
     GX_Position2f32(cx - r * 0.35f, cy - r * 0.35f);
     GX_Color4u8(light.r, light.g, light.b, light.a);
-    for (int i = 0; i <= SEGS; i++) {
-        float a = 2.0f * (float)M_PI * i / SEGS;
+    for (int i = 0; i <= n; i++) {
+        float a = 2.0f * (float)M_PI * i / n;
         GX_Position2f32(cx + cosf(a) * r, cy + sinf(a) * r);
         GX_Color4u8(dark.r, dark.g, dark.b, dark.a);
     }
     GX_End();
+    softRim(cx, cy, r, 1.2f, dark, n);
 }
 
 static void ngon(float cx, float cy, float r, int n, GXColor c, float rot) {
@@ -186,6 +209,8 @@ static void ring(float cx, float cy, float r, float t, GXColor c) {
         GX_Color4u8(c.r, c.g, c.b, c.a);
     }
     GX_End();
+    softRim(cx, cy, r + t / 2, 1.2f, c, RSEG);
+    softRim(cx, cy, r - t / 2, -1.2f, c, RSEG);
 }
 
 // Arco parcial (barra de carga): frac de 0 a 1, empieza arriba y gira a la derecha
@@ -622,6 +647,26 @@ static u32 menuButtons(void) {
     return out;
 }
 
+// Gol: se comprueba en cada sub-paso para no perder goles si la pelota rebota
+// en el fondo del arco y vuelve a salir dentro del mismo cuadro.
+static void checkGoal(void) {
+    if (state != ST_PLAY) return;
+    // Con balon grande no cabe entero detras de la linea: se pide pasar hasta donde
+    // el fondo del arco lo permite (con el balon normal sigue siendo la pelota entera).
+    float goalT = BALL_R;
+    if (goalT > GDEPTH - BALL_R - 3.0f) goalT = GDEPTH - BALL_R - 3.0f;
+    if (goalT < 1.0f) goalT = 1.0f;
+    int scorer = -1;
+    if (ball.x < FL - goalT) scorer = 1;        // arco izquierdo (rojo) -> punto azul
+    else if (ball.x > FR + goalT) scorer = 0;   // arco derecho (azul) -> punto rojo
+    if (scorer >= 0) {
+        score[scorer]++;
+        lastScorer = scorer;
+        state = ST_GOAL;
+        timer = 120;
+    }
+}
+
 static void stepGame(void) {
     // Entrada: Wiimote horizontal (1 y 2 a la derecha)
     //   WPAD ARRIBA = izquierda | ABAJO = derecha | DERECHA = arriba | IZQUIERDA = abajo
@@ -732,19 +777,11 @@ static void stepGame(void) {
         for (int k = 0; k < 4; k++) collide(&post[k], &ball, ballRest);
         for (int k = 0; k < nObs; k++) collide(&obs[k], &ball, ballRest + 0.1f > 1.0f ? 1.0f : ballRest + 0.1f);
         wallsBall();
+        checkGoal();
     }
 
     if (state == ST_PLAY) {
-        // Gol
-        int scorer = -1;
-        if (ball.x < FL - BALL_R) scorer = 1;       // arco izquierdo (rojo) -> punto azul
-        else if (ball.x > FR + BALL_R) scorer = 0;  // arco derecho (azul) -> punto rojo
-        if (scorer >= 0) {
-            score[scorer]++;
-            lastScorer = scorer;
-            state = ST_GOAL;
-            timer = 120;
-        } else if (TIME_OPTS[timeIdx] > 0 && !sudden) {
+        if (TIME_OPTS[timeIdx] > 0 && !sudden) {
             // Reloj de partido
             remainMs -= (int)dtMs;
             if (remainMs <= 0) {
@@ -779,6 +816,13 @@ static void drawField(void) {
         else       rectG(FL + i * sw, FT, sw, FB - FT, shade(cur->grass, 1.03f), shade(cur->grass, 0.89f));
     }
     for (float y = FT + 8; y < FB; y += 14) rect(FL, y, FR - FL, 1, C_GLOSS);
+    // detalle del pasto: motas claras y oscuras (siempre en el mismo sitio)
+    for (u32 k = 0; k < 420; k++) {
+        u32 h1 = k * 2654435761u, h2 = (k ^ 0x9E3779B9u) * 2246822519u;
+        float px = FL + 4 + (float)((h1 >> 7) % (u32)(FR - FL - 8));
+        float py = FT + 4 + (float)((h2 >> 9) % (u32)(FB - FT - 8));
+        rect(px, py, 1.5f, 3.0f, (k & 1) ? (GXColor){ 255, 255, 255, 20 } : (GXColor){ 0, 0, 0, 24 });
+    }
 
     // sombra interior de los bordes
     rectG(FL, FT, FR - FL, 16, (GXColor){ 0, 0, 0, 70 }, (GXColor){ 0, 0, 0, 0 });
@@ -937,6 +981,24 @@ static void iconShape(int id, float cx, float cy, float r, GXColor c, bool top) 
     }
 }
 
+// Estrella hecha a mano, pixel por pixel (nitida aunque sea muy pequena)
+static void pixStar(float x, float y, int size, GXColor c) {
+    static const u8 s5[5] = { 0x04, 0x0E, 0x1F, 0x0E, 0x0A };   // 5x5
+    static const u8 s3[3] = { 0x02, 0x07, 0x02 };               // 3x3
+    float ox = floorf(x + 0.5f) - size / 2, oy = floorf(y + 0.5f) - size / 2;
+    if (size >= 5) {
+        for (int row = 0; row < 5; row++)
+            for (int col = 0; col < 5; col++)
+                if (s5[row] & (0x10 >> col)) rect(ox + col, oy + row, 1, 1, c);
+    } else if (size >= 3) {
+        for (int row = 0; row < 3; row++)
+            for (int col = 0; col < 3; col++)
+                if (s3[row] & (0x04 >> col)) rect(ox + col, oy + row, 1, 1, c);
+    } else {
+        rect(ox, oy, 1, 1, c);
+    }
+}
+
 // Rectangulo dentro de la bandera, con coordenadas de 0 a 1
 static void frect(float fx, float fy, float fw, float fh,
                   float u0, float v0, float u1, float v1, GXColor c) {
@@ -945,7 +1007,7 @@ static void frect(float fx, float fy, float fw, float fh,
 
 // Banderas (iconos 8 a 20), dibujadas con formas simples
 static void drawFlag(int id, float cx, float cy, float r) {
-    float fw = 1.9f * r, fh = 1.3f * r;
+    float fw = 2.0f * r, fh = 1.4f * r;
     float fx = cx - fw / 2, fy = cy - fh / 2;
     float o = r * 0.09f;
     if (o < 0.6f) o = 0.6f;
@@ -988,10 +1050,13 @@ static void drawFlag(int id, float cx, float cy, float r) {
         frect(fx, fy, fw, fh, 0, 0, 1, t, COL(255, 204, 0));
         frect(fx, fy, fw, fh, 0, t, 1, 2 * t, COL(0, 36, 125));
         frect(fx, fy, fw, fh, 0, 2 * t, 1, 1, COL(207, 20, 43));
-        for (int k = 0; k < 8; k++) {   // 8 estrellas en arco sobre la franja azul
-            float tt = (k - 3.5f) / 3.5f;
-            iconShape(1, cx + tt * 0.38f * fw, cy - 0.02f * fh + tt * tt * 0.06f * fh,
-                      0.08f * r, white, true);
+        {   // 8 estrellas en arco sobre la franja azul; el tamano depende del espacio
+            float pitch = 0.76f * fw / 7.0f;
+            int ss = (pitch >= 5.6f) ? 5 : (pitch >= 3.4f ? 3 : 1);
+            for (int k = 0; k < 8; k++) {
+                float tt = (k - 3.5f) / 3.5f;
+                pixStar(cx + tt * 0.38f * fw, cy - 0.04f * fh + tt * tt * 0.07f * fh, ss, white);
+            }
         }
         break;
     case 15: // Brasil
@@ -1131,17 +1196,17 @@ static void drawPlayer(int i) {
 
     // INFINITO: aro dorado siempre listo (no hace falta cargar)
     if (infiniteOn && (powerOn || curveOn)) {
-        ring(x, y, PLAYER_R + 7.5f, 5, C_YELLOW);
+        ring(x, y, PLAYER_R + 7.5f, 3.2f, C_YELLOW);
         ring(x, y, PLAYER_R + 13.5f, 2, (GXColor){ 250, 215, 70, 110 });
     }
     // barra de carga del tiro especial (se llena con 0,5 s de contacto)
     else if (!infiniteOn && (powerOn || curveOn) && contactMs[i] > 0) {
         float f = contactMs[i] / (float)CHARGE_MS;
         if (f >= 1.0f) {
-            ring(x, y, PLAYER_R + 7.5f, 5, C_YELLOW);
+            ring(x, y, PLAYER_R + 7.5f, 3.2f, C_YELLOW);
             ring(x, y, PLAYER_R + 13.5f, 2, (GXColor){ 250, 215, 70, 110 });
         } else {
-            arc(x, y, PLAYER_R + 7.5f, 5, f, C_YELLOW);
+            arc(x, y, PLAYER_R + 7.5f, 3.2f, f, C_YELLOW);
         }
     }
     // destello al patear (dorado si fue tiro especial)
@@ -1695,7 +1760,8 @@ static void drawCust(void) {
             rectG(x, y, w, h, sel ? COL(122, 142, 126) : COL(84, 100, 90), sel ? COL(60, 74, 64) : COL(40, 50, 44));
             rectG(x, y, w, h / 2, (GXColor){ 255, 255, 255, 40 }, (GXColor){ 255, 255, 255, 5 });
             bevel(x, y, w, h, (GXColor){ 255, 255, 255, 70 }, (GXColor){ 0, 0, 0, 90 });
-            drawBadge(x + w / 2, y + 33, 2.0f, custPlayer & 1, k, pnum[custPlayer], false);
+            if (k >= 8 && k <= 20) drawFlag(k, x + w / 2, y + 32, 27.0f);   // banderas grandes y claras
+            else drawBadge(x + w / 2, y + 33, 2.0f, custPlayer & 1, k, pnum[custPlayer], false);
             textS(x + (w - textWidth(ICON_NAMES[k], 1.5f)) / 2, y + 64, 1.5f, ICON_NAMES[k],
                   focus ? C_YELLOW : C_WHITE);
         }

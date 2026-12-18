@@ -328,42 +328,46 @@ typedef struct {
     int nObs;
     float obs[4][3];            // obstaculos: dx, dy, radio (respecto al centro)
     float rest;                 // rebote base de la pelota (0 = usar 0,8)
+    float ww, wh, zoom;         // mundo y zoom (0 = pantalla normal de 640x480)
 } Field;
 
-#define NFIELDS 10
+#define NFIELDS 11
 static const Field FIELDS[NFIELDS] = {
     { "CLASICA", 45, 595, 88, 438, 60, 30,
       { 113, 140, 90, 255 }, { 66, 86, 60, 255 }, { 40, 56, 40, 255 }, { 199, 230, 189, 255 },
-      0.42f, 0.90f, 0.992f, 0, { { 0, 0, 0 } }, 0.8f },
+      0.42f, 0.90f, 0.992f, 0, { { 0, 0, 0 } }, 0.8f, 0, 0, 0 },
     { "GRANDE", 36, 604, 78, 446, 68, 24,
       { 104, 134, 86, 255 }, { 58, 80, 56, 255 }, { 34, 50, 36, 255 }, { 199, 230, 189, 255 },
-      0.42f, 0.90f, 0.992f, 0, { { 0, 0, 0 } }, 0.8f },
+      0.42f, 0.90f, 0.992f, 0, { { 0, 0, 0 } }, 0.8f, 0, 0, 0 },
     { "PEQUENA", 130, 510, 128, 388, 45, 30,
       { 120, 146, 96, 255 }, { 70, 90, 62, 255 }, { 42, 58, 42, 255 }, { 199, 230, 189, 255 },
-      0.42f, 0.90f, 0.992f, 0, { { 0, 0, 0 } }, 0.8f },
+      0.42f, 0.90f, 0.992f, 0, { { 0, 0, 0 } }, 0.8f, 0, 0, 0 },
     { "HIELO", 45, 595, 88, 438, 60, 30,
       { 168, 200, 224, 255 }, { 96, 118, 140, 255 }, { 52, 66, 84, 255 }, { 240, 248, 255, 255 },
-      0.17f, 0.965f, 0.9985f, 0, { { 0, 0, 0 } }, 0.8f },
+      0.17f, 0.965f, 0.9985f, 0, { { 0, 0, 0 } }, 0.8f, 0, 0, 0 },
     { "OBSTACULOS", 45, 595, 88, 438, 60, 30,
       { 108, 134, 96, 255 }, { 62, 82, 62, 255 }, { 38, 52, 40, 255 }, { 199, 230, 189, 255 },
       0.42f, 0.90f, 0.992f, 4,
-      { { -130, 0, 18 }, { 130, 0, 18 }, { 0, -100, 16 }, { 0, 100, 16 } }, 0.8f },
+      { { -130, 0, 18 }, { 130, 0, 18 }, { 0, -100, 16 }, { 0, 100, 16 } }, 0.8f, 0, 0, 0 },
     { "ARENA", 45, 595, 88, 438, 60, 30,
       { 214, 186, 120, 255 }, { 150, 126, 84, 255 }, { 96, 76, 48, 255 }, { 245, 232, 200, 255 },
-      0.52f, 0.86f, 0.986f, 0, { { 0, 0, 0 } }, 0.65f },
+      0.52f, 0.86f, 0.986f, 0, { { 0, 0, 0 } }, 0.65f, 0, 0, 0 },
     { "NOCHE", 45, 595, 88, 438, 60, 30,
       { 46, 92, 72, 255 }, { 16, 22, 38, 255 }, { 8, 10, 20, 255 }, { 170, 210, 255, 255 },
-      0.42f, 0.90f, 0.992f, 0, { { 0, 0, 0 } }, 0.8f },
+      0.42f, 0.90f, 0.992f, 0, { { 0, 0, 0 } }, 0.8f, 0, 0, 0 },
     { "FUTSAL", 80, 560, 105, 415, 50, 26,
       { 196, 150, 96, 255 }, { 60, 80, 110, 255 }, { 30, 40, 64, 255 }, { 255, 255, 255, 255 },
-      0.42f, 0.90f, 0.990f, 0, { { 0, 0, 0 } }, 0.92f },
+      0.42f, 0.90f, 0.990f, 0, { { 0, 0, 0 } }, 0.92f, 0, 0, 0 },
     { "ESPACIO", 45, 595, 88, 438, 60, 30,
       { 62, 54, 112, 255 }, { 16, 12, 38, 255 }, { 6, 4, 18, 255 }, { 200, 190, 255, 255 },
-      0.2f, 0.955f, 0.9993f, 0, { { 0, 0, 0 } }, 0.97f },
+      0.2f, 0.955f, 0.9993f, 0, { { 0, 0, 0 } }, 0.97f, 0, 0, 0 },
     { "LAVA", 45, 595, 88, 438, 60, 30,
       { 98, 46, 40, 255 }, { 70, 24, 12, 255 }, { 26, 8, 6, 255 }, { 255, 190, 120, 255 },
       0.42f, 0.90f, 0.992f, 4,
-      { { -90, -90, 16 }, { 90, -90, 16 }, { -90, 90, 16 }, { 90, 90, 16 } }, 0.85f },
+      { { -90, -90, 16 }, { 90, -90, 16 }, { -90, 90, 16 }, { 90, 90, 16 } }, 0.85f, 0, 0, 0 },
+    { "ESTADIO", 60, 1060, 110, 540, 75, 40,
+      { 96, 132, 84, 255 }, { 54, 78, 52, 255 }, { 30, 46, 32, 255 }, { 205, 235, 195, 255 },
+      0.42f, 0.90f, 0.992f, 0, { { 0, 0, 0 } }, 0.8f, 1120, 600, 0.8f },
 };
 static const Field *cur = &FIELDS[0];
 
@@ -389,22 +393,24 @@ static float ballR = 9.0f;   // radio del balon (cambia con el tamano elegido)
 #define GRACE_MS 700         // tiempo que se aguanta la carga si la pelota se aleja un momento
 #define KICK_REACH 8.0f      // alcance de la patada (desde el borde del jugador)
 
+#define MAXP 10   // 5 por lado
+
 typedef struct { float x, y, vx, vy, r, im; } Body;
 
 enum { ST_MENU, ST_OPT, ST_CUST, ST_PLAY, ST_GOAL, ST_END };
 
 static volatile bool running = true;
 static int state = ST_MENU, menuSel = 0, optSel = 0, timer = 0;
-static Body ball, pl[4], post[4], obs[4];
+static Body ball, pl[MAXP], post[4], obs[4];
 static int nObs = 0;
-static bool act[4];
-static int team[4];
-static int kickCool[4];
+static bool act[MAXP];
+static int team[MAXP];
+static int kickCool[MAXP];
 static int score[2];
 static int lastScorer = 0;
 static float ballSpin = 0, ballAng = 0;
-static int contactMs[4], graceMs[4], kickBuf[4];
-static bool kickSpec[4];
+static int contactMs[MAXP], graceMs[MAXP], kickBuf[MAXP];
+static bool kickSpec[MAXP];
 
 // Personalizacion de jugadores
 #define NICONS 24
@@ -414,9 +420,9 @@ static const char *ICON_NAMES[NICONS] = {
     "USA", "FRANCIA", "ALEMANIA", "ITALIA", "JAPON", "CORONA", "CALAVERA", "SOL"
 };
 static const char CHARSET[] = " ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789";
-static int iconIdx[4] = { 0, 0, 0, 0 };
-static int pnum[4] = { 1, 2, 3, 4 };      // numero de camiseta (1 a 12)
-static char pname[4][9] = { "        ", "        ", "        ", "        " };
+static int iconIdx[MAXP] = { 0 };
+static int pnum[MAXP] = { 1, 2, 3, 4, 5, 6, 7, 8, 9, 10 };      // numero de camiseta (1 a 12)
+static char pname[MAXP][9] = { "        ", "        ", "        ", "        ", "        ", "        ", "        ", "        ", "        ", "        " };
 static int custPlayer = 0, custFocus = 0, custCursor = 0, iconScroll = 0;
 static bool custEdit = false;
 static u32 uiFrame = 0;
@@ -427,7 +433,37 @@ static void trimName(int p, char *out) {   // out: 9 bytes
     int n = 8;
     while (n > 0 && out[n - 1] == ' ') out[--n] = 0;
 }
-static bool reqSpec[4];   // la patada pendiente se pidio con el boton del tiro infinito
+static bool reqSpec[MAXP];   // la patada pendiente se pidio con el boton del tiro infinito
+
+// Equipos y bots
+static bool human[MAXP], isBot[MAXP];      // quien es persona (Wiimote) y quien es bot
+static int botNum[MAXP];                    // numero que lleva cada bot
+static bool botsOn = false;                 // rellenar con bots
+static int perSide = 3;                     // jugadores por lado (1 a 5)
+static int botLevel = 1;                    // 0 facil, 1 normal, 2 dificil, 3 experto
+static int botLevelT[2] = { 1, 1 };         // nivel de cada equipo (por ahora el mismo para los dos)
+static int humanTeam[4] = { 0, 1, 0, 1 };   // lado de cada Wiimote: 0 rojo, 1 azul
+static int slotIdx[MAXP];                   // puesto de formacion de cada jugador
+static int botTimer[MAXP];
+static float botTx[MAXP], botTy[MAXP];
+
+// Mundo y camara (las canchas normales usan la pantalla de 640x480 sin zoom)
+static float zoom = 1.0f, worldW = 640, worldH = 480, hudTop = 72;
+static float camX = 0, camY = 0;
+
+static void updateCamera(bool snap) {
+    float vw = 640.0f / zoom, vh = 480.0f / zoom;
+    float tx = ball.x - vw / 2, ty = ball.y - vh / 2;
+    float mx = worldW - vw, my = worldH - vh;
+    if (mx < 0) mx = 0;
+    if (my < 0) my = 0;
+    if (tx < 0) tx = 0;
+    if (tx > mx) tx = mx;
+    if (ty < 0) ty = 0;
+    if (ty > my) ty = my;
+    if (snap) { camX = tx; camY = ty; }
+    else { camX += (tx - camX) * 0.10f; camY += (ty - camY) * 0.10f; }
+}
 
 // Opciones de partida
 static const int TIME_OPTS[5] = { 3, 4, 5, 6, 0 }; // minutos, 0 = sin tiempo
@@ -468,22 +504,45 @@ static int countConnected(void) {
     return n;
 }
 
+// Puestos de inicio de un equipo de n jugadores (k = 0..n-1).
+// fx = fraccion del ancho de la cancha desde el centro, fy = desplazamiento vertical
+static void formacion(int n, int k, float *fx, float *fy) {
+    static const float F1[1][2] = { { 0.31f, 0 } };
+    static const float F2[2][2] = { { 0.31f, -45 }, { 0.31f, 45 } };
+    static const float F3[3][2] = { { 0.18f, 0 }, { 0.31f, -70 }, { 0.31f, 70 } };
+    static const float F4[4][2] = { { 0.18f, -55 }, { 0.18f, 55 }, { 0.31f, -75 }, { 0.31f, 75 } };
+    static const float F5[5][2] = { { 0.17f, -70 }, { 0.17f, 70 }, { 0.30f, 0 }, { 0.40f, -90 }, { 0.40f, 90 } };
+    const float (*f)[2] = F5;
+    if (n <= 1) f = F1; else if (n == 2) f = F2; else if (n == 3) f = F3; else if (n == 4) f = F4;
+    if (k < 0) k = 0;
+    if (n > 5) n = 5;
+    if (k >= n) k = n - 1;
+    *fx = f[k][0];
+    *fy = f[k][1];
+    float lim = (320.0f / zoom - 60.0f) / (FR - FL);   // que entre en la pantalla (estadio con zoom)
+    if (*fx > lim) *fx = lim;
+}
+
 static void resetPositions(void) {
     int cnt[2] = { 0, 0 }, idx[2] = { 0, 0 };
-    float off = (FR - FL) * 0.31f;
-    for (int i = 0; i < 4; i++) if (act[i]) cnt[team[i]]++;
-    for (int i = 0; i < 4; i++) {
+    float w = FR - FL;
+    float hs = (FB - FT) / 350.0f;
+    if (hs > 1.0f) hs = 1.0f;
+    for (int i = 0; i < MAXP; i++) if (act[i]) cnt[team[i]]++;
+    for (int i = 0; i < MAXP; i++) {
         if (!act[i]) continue;
         int t = team[i];
-        pl[i].x = (t == 0) ? CX - off : CX + off;
-        pl[i].y = CY;
-        if (cnt[t] > 1) pl[i].y = CY + (idx[t] == 0 ? -45 : 45);
-        idx[t]++;
+        float fx, fy;
+        formacion(cnt[t], idx[t], &fx, &fy);
+        slotIdx[i] = idx[t]++;
+        pl[i].x = (t == 0) ? CX - fx * w : CX + fx * w;
+        pl[i].y = CY + fy * hs;
         pl[i].vx = pl[i].vy = 0;
         kickCool[i] = 0;
         contactMs[i] = graceMs[i] = kickBuf[i] = 0;
         kickSpec[i] = false;
         reqSpec[i] = false;
+        botTimer[i] = rand() % 12;   // cada bot arranca con un retraso distinto (el saque no siempre lo gana el mismo)
     }
     ball.x = CX; ball.y = CY; ball.vx = ball.vy = 0;
     ballSpin = 0;
@@ -505,10 +564,41 @@ static void startMatch(void) {
         if (ballRest > 1.0f) ballRest = 1.0f;
         kickMult = KICK_OPTS[kickIdx] / 100.0f;
         ballR = 9.0f * SIZE_OPTS[sizeIdx] / 100.0f;
+        // mundo y zoom de la cancha (las normales: pantalla completa, sin zoom)
+        zoom = (cur->zoom > 0) ? cur->zoom : 1.0f;
+        worldW = (cur->ww > 0) ? cur->ww : 640.0f;
+        worldH = (cur->wh > 0) ? cur->wh : 480.0f;
+        hudTop = 72.0f / zoom;
     }
+    // Personas: cada Wiimote juega en el lado que eligio
+    int hum[2] = { 0, 0 };
+    for (int i = 0; i < MAXP; i++) { human[i] = false; isBot[i] = false; }
     for (int i = 0; i < 4; i++) {
-        act[i] = (WPAD_Probe(i, &type) == WPAD_ERR_NONE);
-        team[i] = i & 1; // 1 y 3 = rojo, 2 y 4 = azul
+        human[i] = (WPAD_Probe(i, &type) == WPAD_ERR_NONE);
+        if (human[i]) { team[i] = humanTeam[i]; hum[team[i]]++; }
+    }
+    // Bots: rellenan los dos equipos hasta igualar el numero de jugadores por lado
+    if (botsOn) {
+        int n = perSide;
+        if (hum[0] > n) n = hum[0];
+        if (hum[1] > n) n = hum[1];
+        for (int t = 0; t < 2; t++) {
+            int need = n - hum[t];
+            bool usado[14] = { false };
+            for (int i = 0; i < 4; i++)
+                if (human[i] && team[i] == t && pnum[i] >= 1 && pnum[i] <= 12) usado[pnum[i]] = true;
+            for (int i = 0; i < MAXP && need > 0; i++) {
+                if (human[i] || isBot[i]) continue;
+                int num = 1;
+                while (num <= 12 && usado[num]) num++;
+                usado[num <= 12 ? num : 13] = true;
+                isBot[i] = true; team[i] = t; botNum[i] = (num <= 12) ? num : 12; need--;
+            }
+        }
+    }
+    botLevelT[0] = botLevelT[1] = botLevel;   // nivel elegido en el menu para los dos equipos
+    for (int i = 0; i < MAXP; i++) {
+        act[i] = human[i] || isBot[i];
         pl[i].r = PLAYER_R; pl[i].im = 1.0f;
     }
     ball.r = BALL_R; ball.im = 2.0f;
@@ -523,6 +613,7 @@ static void startMatch(void) {
     remainMs = TIME_OPTS[timeIdx] * 60000;
     sudden = false;
     resetPositions();
+    updateCamera(true);
     state = ST_PLAY;
 }
 
@@ -568,7 +659,7 @@ static void wallsBall(void) {
 // Los jugadores SI pueden salir de la cancha: solo los frena el borde de la pantalla
 static void wallsPlayer(Body *p) {
     float r = p->r;
-    float minX = r + 4, maxX = 636 - r, minY = 72 + r, maxY = 476 - r;
+    float minX = r + 4, maxX = worldW - 4 - r, minY = hudTop + r, maxY = worldH - 4 - r;
     if (p->x < minX) { p->x = minX; if (p->vx < 0) p->vx = 0; }
     if (p->x > maxX) { p->x = maxX; if (p->vx > 0) p->vx = 0; }
     if (p->y < minY) { p->y = minY; if (p->vy < 0) p->vy = 0; }
@@ -667,14 +758,110 @@ static void checkGoal(void) {
     }
 }
 
+// Niveles de los bots. Aqui se iran definiendo sus habilidades poco a poco:
+//  speed   = fraccion de la velocidad maxima
+//  react   = cuadros entre una decision y la siguiente (menos = mas rapido)
+//  chasers = cuantos bots del equipo persiguen el balon (los demas guardan su puesto)
+//  behind  = rodean el balon para empujarlo hacia la porteria rival
+//  err     = error de punteria (pixeles)
+//  lead    = cuadros que se adelantan a la trayectoria del balon
+//  kick    = probabilidad (%) de patear por cuadro cuando estan bien colocados
+typedef struct { float speed; int react; int chasers; bool behind; float err; float lead; int kick; } BotLevel;
+static const BotLevel BOT_LEVELS[4] = {
+    { 0.55f, 18, 9, false, 14.0f, 0.0f,   6 },   // FACIL: solo sigue el balon
+    { 0.75f, 10, 2, true,   8.0f, 0.0f,  20 },   // NORMAL
+    { 0.90f,  5, 1, true,   3.0f, 3.0f,  40 },   // DIFICIL
+    { 1.00f,  2, 1, true,   1.5f, 6.0f, 100 },   // EXPERTO
+};
+static const char *BOT_NAMES[4] = { "FACIL", "NORMAL", "DIFICIL", "EXPERTO" };
+
+static float dist2(const Body *a, const Body *b) {
+    float dx = a->x - b->x, dy = a->y - b->y;
+    return dx * dx + dy * dy;
+}
+
+static void botControls(int i, float *ax, float *ay, bool *kick) {
+    int t = team[i];
+    const BotLevel *L = &BOT_LEVELS[botLevelT[t]];
+    float gx = (t == 0) ? FR : FL;               // porteria rival
+    float gy = CY;
+
+    // los bots mas cercanos al balon de su equipo lo persiguen
+    int rank = 0;
+    float di = dist2(&pl[i], &ball);
+    for (int j = 0; j < MAXP; j++)
+        if (j != i && isBot[j] && team[j] == t && dist2(&pl[j], &ball) < di) rank++;
+    bool chase = rank < L->chasers;
+
+    if (--botTimer[i] <= 0) {
+        botTimer[i] = L->react + rand() % 3;
+        float tx, ty;
+        if (chase) {
+            float bx = ball.x + ball.vx * L->lead, by = ball.y + ball.vy * L->lead;
+            tx = bx; ty = by;
+            if (L->behind) {
+                float gdx = gx - bx, gdy = gy - by;
+                float gl = sqrtf(gdx * gdx + gdy * gdy);
+                if (gl < 1.0f) gl = 1.0f;
+                gdx /= gl; gdy /= gl;
+                float ux = pl[i].x - bx, uy = pl[i].y - by;
+                float ul = sqrtf(ux * ux + uy * uy);
+                if (ul < 1.0f) ul = 1.0f;
+                // si todavia no esta detras del balon, lo rodea
+                if ((ux * gdx + uy * gdy) / ul > -0.25f) {
+                    tx = bx - gdx * (PLAYER_R + BALL_R + 12);
+                    ty = by - gdy * (PLAYER_R + BALL_R + 12);
+                }
+            }
+        } else {
+            // guarda su puesto de formacion, desplazandose un poco con el balon
+            float fx, fy;
+            int n = 0;
+            for (int j = 0; j < MAXP; j++) if (act[j] && team[j] == t) n++;
+            formacion(n, slotIdx[i], &fx, &fy);
+            float hs = (FB - FT) / 350.0f;
+            if (hs > 1.0f) hs = 1.0f;
+            float hx = (t == 0) ? CX - fx * (FR - FL) : CX + fx * (FR - FL);
+            tx = hx + (ball.x - CX) * 0.35f;
+            ty = CY + fy * hs + (ball.y - CY) * 0.30f;
+        }
+        if (L->err > 0) {
+            tx += ((rand() % 201) - 100) / 100.0f * L->err;
+            ty += ((rand() % 201) - 100) / 100.0f * L->err;
+        }
+        botTx[i] = tx; botTy[i] = ty;
+    }
+
+    float dx = botTx[i] - pl[i].x, dy = botTy[i] - pl[i].y;
+    float d = sqrtf(dx * dx + dy * dy);
+    *ax = 0; *ay = 0;
+    if (d > 4.0f) {
+        float sp = L->speed * ((d < 24.0f) ? d / 24.0f : 1.0f);
+        *ax = dx / d * sp;
+        *ay = dy / d * sp;
+    }
+
+    // patada: tocando el balon y, si rodea, con el balon entre el bot y la porteria rival
+    float bd = sqrtf(dist2(&pl[i], &ball));
+    bool tocando = bd < PLAYER_R + BALL_R + KICK_REACH - 2.0f;
+    bool alineado = true;
+    if (L->behind) {
+        float tgx = gx - ball.x, tgy = gy - ball.y;
+        float bx = ball.x - pl[i].x, by = ball.y - pl[i].y;
+        alineado = (bx * tgx + by * tgy) > 0;
+    }
+    *kick = tocando && alineado && kickCool[i] == 0 && (rand() % 100) < L->kick;
+}
+
 static void stepGame(void) {
     // Entrada: Wiimote horizontal (1 y 2 a la derecha)
     //   WPAD ARRIBA = izquierda | ABAJO = derecha | DERECHA = arriba | IZQUIERDA = abajo
-    for (int i = 0; i < 4; i++) {
+    for (int i = 0; i < MAXP; i++) {
         if (!act[i]) continue;
         float ax, ay;
-        bool kickPressed, specPressed;
-        readControls(i, &ax, &ay, &kickPressed, &specPressed);
+        bool kickPressed, specPressed = false;
+        if (isBot[i]) botControls(i, &ax, &ay, &kickPressed);
+        else readControls(i, &ax, &ay, &kickPressed, &specPressed);
         if (state == ST_PLAY) { pl[i].vx += ax * effAccel; pl[i].vy += ay * effAccel; }
 
         // Contacto con el balon (con 0,3 s de tolerancia si se separa un instante)
@@ -759,16 +946,16 @@ static void stepGame(void) {
 
     // Dos sub-pasos por cuadro para que la pelota rapida no atraviese nada
     for (int sub = 0; sub < 2; sub++) {
-        for (int i = 0; i < 4; i++) {
+        for (int i = 0; i < MAXP; i++) {
             if (!act[i]) continue;
             pl[i].x += pl[i].vx * 0.5f; pl[i].y += pl[i].vy * 0.5f;
         }
         ball.x += ball.vx * 0.5f; ball.y += ball.vy * 0.5f;
 
-        for (int i = 0; i < 4; i++) {
+        for (int i = 0; i < MAXP; i++) {
             if (!act[i]) continue;
             collide(&pl[i], &ball, ballRest * 0.375f);
-            for (int j = i + 1; j < 4; j++)
+            for (int j = i + 1; j < MAXP; j++)
                 if (act[j]) collide(&pl[i], &pl[j], 0.5f);
             for (int k = 0; k < 4; k++) collide(&post[k], &pl[i], 0.3f);
             for (int k = 0; k < nObs; k++) collide(&obs[k], &pl[i], 0.2f);
@@ -796,6 +983,7 @@ static void stepGame(void) {
             else { resetPositions(); state = ST_PLAY; }
         }
     }
+    updateCamera(false);
 }
 
 // ------------------------------------------------------------------
@@ -807,17 +995,20 @@ static void drawField(void) {
     GXColor netLine = shade(cur->grass, 0.98f);
 
     // fondo exterior con degradado
-    rectG(0, 0, 640, 480, cur->bgTop, cur->bgBot);
+    rectG(0, 0, worldW, worldH, cur->bgTop, cur->bgBot);
 
     // pasto: franjas con degradado y lineas de corte
-    float sw = (FR - FL) / 10.0f;
-    for (int i = 0; i < 10; i++) {
+    int nStripes = (int)((FR - FL) / 55.0f + 0.5f);
+    if (nStripes < 4) nStripes = 4;
+    float sw = (FR - FL) / nStripes;
+    for (int i = 0; i < nStripes; i++) {
         if (i & 1) rectG(FL + i * sw, FT, sw, FB - FT, shade(cur->grass, 1.11f), shade(cur->grass, 0.95f));
         else       rectG(FL + i * sw, FT, sw, FB - FT, shade(cur->grass, 1.03f), shade(cur->grass, 0.89f));
     }
     for (float y = FT + 8; y < FB; y += 14) rect(FL, y, FR - FL, 1, C_GLOSS);
     // detalle del pasto: motas claras y oscuras (siempre en el mismo sitio)
-    for (u32 k = 0; k < 420; k++) {
+    int nSpecks = (int)(420.0f * (FR - FL) * (FB - FT) / (550.0f * 350.0f));
+    for (u32 k = 0; k < (u32)nSpecks; k++) {
         u32 h1 = k * 2654435761u, h2 = (k ^ 0x9E3779B9u) * 2246822519u;
         float px = FL + 4 + (float)((h1 >> 7) % (u32)(FR - FL - 8));
         float py = FT + 4 + (float)((h2 >> 9) % (u32)(FB - FT - 8));
@@ -1195,12 +1386,12 @@ static void drawPlayer(int i) {
     ring(x, y, PLAYER_R + 7.5f, 3, C_WHITE);
 
     // INFINITO: aro dorado siempre listo (no hace falta cargar)
-    if (infiniteOn && (powerOn || curveOn)) {
+    if (infiniteOn && (powerOn || curveOn) && !isBot[i]) {
         ring(x, y, PLAYER_R + 7.5f, 3.2f, C_YELLOW);
         ring(x, y, PLAYER_R + 13.5f, 2, (GXColor){ 250, 215, 70, 110 });
     }
     // barra de carga del tiro especial (se llena con 0,5 s de contacto)
-    else if (!infiniteOn && (powerOn || curveOn) && contactMs[i] > 0) {
+    else if (!infiniteOn && !isBot[i] && (powerOn || curveOn) && contactMs[i] > 0) {
         float f = contactMs[i] / (float)CHARGE_MS;
         if (f >= 1.0f) {
             ring(x, y, PLAYER_R + 7.5f, 3.2f, C_YELLOW);
@@ -1214,11 +1405,12 @@ static void drawPlayer(int i) {
 
     circle(x, y, PLAYER_R + 1.5f, C_BLACK);
     sphere(x, y, PLAYER_R, shade(tc, 1.35f), shade(tc, 0.72f));
-    drawIcon(iconIdx[i], x, y, PLAYER_R * 0.68f, pnum[i]);
+    drawIcon(isBot[i] ? 0 : iconIdx[i], x, y, PLAYER_R * 0.68f, isBot[i] ? botNum[i] : pnum[i]);
 
     // nombre del jugador
     char nm[9];
-    trimName(i, nm);
+    nm[0] = 0;
+    if (!isBot[i]) trimName(i, nm);
     if (nm[0]) {
         float tw = textWidth(nm, 1.5f);
         float ty = (y < 110) ? y + PLAYER_R + 15 : y - PLAYER_R - 26;
@@ -1282,15 +1474,24 @@ static void drawWinner(void) {
     textCenterS(362, 3, "PRESIONA A", C_YELLOW);
 }
 
+// Ventana del mundo que se ve en pantalla (zoom y camara)
+static void setView(float x, float y, float w, float h) {
+    Mtx44 proj;
+    guOrtho(proj, y, y + h, x, x + w, 0, 300);
+    GX_LoadProjectionMtx(proj, GX_ORTHOGRAPHIC);
+}
+
 static void drawGame(void) {
+    setView(camX, camY, 640.0f / zoom, 480.0f / zoom);
     drawField();
     drawBall();
-    for (int i = 0; i < 4; i++)
+    for (int i = 0; i < MAXP; i++)
         if (act[i]) drawPlayer(i);
-    drawHud();
+    setView(0, 0, 640, 480);          // marcador y letreros: siempre en la pantalla
 
+    drawHud();
     if (state == ST_GOAL) {
-        textCenterS(CY - 40, 12, "GOL!", lastScorer == 0 ? C_RED : C_BLUE);
+        textCenterS(222, 12, "GOL!", lastScorer == 0 ? C_RED : C_BLUE);
     }
     if (state == ST_END) drawWinner();
 }
@@ -1363,16 +1564,23 @@ static void drawMenu(void) {
     textCenterS(450, 2, "A: ELEGIR  HOME: SALIR", C_GREY);
 }
 
-#define OPT_START 13   // fila del boton EMPEZAR (0 a 12 son ajustes)
-#define OPT_ROWS 14
+// Filas del menu de partida
+enum { R_CANCHA, R_TIEMPO, R_GOLES, R_POR_LADO, R_BOTS, R_NIVEL, R_EQ1, R_EQ2, R_EQ3, R_EQ4,
+       R_POTENTE, R_CURVO, R_INFINITO, R_VEL, R_DESL, R_FUERZA, R_ENERGIA, R_REBOTE, R_TAM, R_TEX,
+       NSET };
+#define OPT_START NSET          // fila del boton EMPEZAR
+#define OPT_ROWS (NSET + 1)
 static int optScroll = 0;
 
 static const char *FIELD_DESC[NFIELDS] = {
     "CAMPO ESTANDAR", "MAS ESPACIO", "PARTIDA RAPIDA", "SE RESBALA", "CON BOLARDOS",
-    "MAS FRICCION", "DE NOCHE", "PISO REBOTADOR", "SIN FRICCION", "CAMPO DE FUEGO"
+    "MAS FRICCION", "DE NOCHE", "PISO REBOTADOR", "SIN FRICCION", "CAMPO DE FUEGO",
+    "5 CONTRA 5"
 };
-static const char *OPT_LABELS[13] = {
-    "CANCHA", "TIEMPO", "GOLES", "TIRO POTENTE", "TIRO CURVO", "INFINITO",
+static const char *OPT_LABELS[NSET] = {
+    "CANCHA", "TIEMPO", "GOLES", "JUG POR LADO", "BOTS", "NIVEL BOT",
+    "EQUIPO J1", "EQUIPO J2", "EQUIPO J3", "EQUIPO J4",
+    "TIRO POTENTE", "TIRO CURVO", "INFINITO",
     "VELOCIDAD", "DESLICE", "FUERZA TIRO", "ENERGIA BALON", "REBOTE BALON", "TAMANO BALON", "TEXTURA BALON"
 };
 
@@ -1449,20 +1657,37 @@ static void optionRow(float y, const char *label, const char *value, bool sel, G
 
 static void optChange(int row, int dir) {
     switch (row) {
-    case 0:  fieldIdx = (fieldIdx + NFIELDS + dir) % NFIELDS; break;
-    case 1:  timeIdx = (timeIdx + 5 + dir) % 5; break;
-    case 2:  goalLimit = (goalLimit - 1 + 10 + dir) % 10 + 1; break;
-    case 3:  powerOn = !powerOn; break;
-    case 4:  curveOn = !curveOn; break;
-    case 5:  infiniteOn = !infiniteOn; break;
-    case 6:  speedIdx = (speedIdx + 6 + dir) % 6; break;
-    case 7:  slideIdx = (slideIdx + 5 + dir) % 5; break;
-    case 8:  kickIdx = (kickIdx + 6 + dir) % 6; break;
-    case 9:  energyIdx = (energyIdx + 5 + dir) % 5; break;
-    case 10: bounceIdx = (bounceIdx + 5 + dir) % 5; break;
-    case 11: sizeIdx = (sizeIdx + 6 + dir) % 6; break;
-    case 12: texIdx = (texIdx + NTEX + dir) % NTEX; break;
+    case R_CANCHA:   fieldIdx = (fieldIdx + NFIELDS + dir) % NFIELDS; break;
+    case R_TIEMPO:   timeIdx = (timeIdx + 5 + dir) % 5; break;
+    case R_GOLES:    goalLimit = (goalLimit - 1 + 10 + dir) % 10 + 1; break;
+    case R_POR_LADO: perSide = (perSide - 1 + 5 + dir) % 5 + 1; break;
+    case R_BOTS:     botsOn = !botsOn; break;
+    case R_NIVEL:    botLevel = (botLevel + 4 + dir) % 4; break;
+    case R_EQ1: case R_EQ2: case R_EQ3: case R_EQ4:
+        humanTeam[row - R_EQ1] = !humanTeam[row - R_EQ1]; break;
+    case R_POTENTE:  powerOn = !powerOn; break;
+    case R_CURVO:    curveOn = !curveOn; break;
+    case R_INFINITO: infiniteOn = !infiniteOn; break;
+    case R_VEL:      speedIdx = (speedIdx + 6 + dir) % 6; break;
+    case R_DESL:     slideIdx = (slideIdx + 5 + dir) % 5; break;
+    case R_FUERZA:   kickIdx = (kickIdx + 6 + dir) % 6; break;
+    case R_ENERGIA:  energyIdx = (energyIdx + 5 + dir) % 5; break;
+    case R_REBOTE:   bounceIdx = (bounceIdx + 5 + dir) % 5; break;
+    case R_TAM:      sizeIdx = (sizeIdx + 6 + dir) % 6; break;
+    case R_TEX:      texIdx = (texIdx + NTEX + dir) % NTEX; break;
     }
+}
+
+// Personas por lado segun los Wiimotes conectados y el lado que eligio cada uno
+static void composicion(int *h, int *b) {
+    u32 type;
+    h[0] = h[1] = 0;
+    for (int i = 0; i < 4; i++)
+        if (WPAD_Probe(i, &type) == WPAD_ERR_NONE) h[humanTeam[i]]++;
+    int n = perSide;
+    if (h[0] > n) n = h[0];
+    if (h[1] > n) n = h[1];
+    for (int t = 0; t < 2; t++) b[t] = botsOn ? n - h[t] : 0;
 }
 
 // Texto y color del valor de cada fila (en azul si no es el valor normal)
@@ -1470,22 +1695,30 @@ static void optionText(int row, char *buf, size_t n, GXColor *col, bool sel) {
     GXColor on = COL(120, 232, 120), off = COL(214, 120, 120), mod = COL(150, 215, 255);
     *col = sel ? C_YELLOW : C_WHITE;
     switch (row) {
-    case 0:  snprintf(buf, n, "%s", FIELDS[fieldIdx].name); break;
-    case 1:
+    case R_CANCHA:   snprintf(buf, n, "%s", FIELDS[fieldIdx].name); break;
+    case R_TIEMPO:
         if (TIME_OPTS[timeIdx] > 0) snprintf(buf, n, "%d:00", TIME_OPTS[timeIdx]);
         else snprintf(buf, n, "SIN TIEMPO");
         break;
-    case 2:  snprintf(buf, n, "%d", goalLimit); break;
-    case 3:  snprintf(buf, n, "%s", powerOn ? "SI" : "NO");    *col = powerOn ? on : off; break;
-    case 4:  snprintf(buf, n, "%s", curveOn ? "SI" : "NO");    *col = curveOn ? on : off; break;
-    case 5:  snprintf(buf, n, "%s", infiniteOn ? "SI" : "NO"); *col = infiniteOn ? on : off; break;
-    case 6:  snprintf(buf, n, "%d%%", SPEED_OPTS[speedIdx]);   if (speedIdx != 2) *col = mod; break;
-    case 7:  snprintf(buf, n, "%s", LEVEL_NAMES[slideIdx]);    if (slideIdx != 2) *col = mod; break;
-    case 8:  snprintf(buf, n, "%d%%", KICK_OPTS[kickIdx]);     if (kickIdx != 2) *col = mod; break;
-    case 9:  snprintf(buf, n, "%s", LEVEL_NAMES[energyIdx]);   if (energyIdx != 2) *col = mod; break;
-    case 10: snprintf(buf, n, "%s", LEVEL_NAMES[bounceIdx]);   if (bounceIdx != 2) *col = mod; break;
-    case 11: snprintf(buf, n, "%d%%", SIZE_OPTS[sizeIdx]);     if (sizeIdx != 2) *col = mod; break;
-    case 12: snprintf(buf, n, "%s", TEX_NAMES[texIdx]);        if (texIdx != 0) *col = mod; break;
+    case R_GOLES:    snprintf(buf, n, "%d", goalLimit); break;
+    case R_POR_LADO: snprintf(buf, n, "%d", perSide); break;
+    case R_BOTS:     snprintf(buf, n, "%s", botsOn ? "SI" : "NO"); *col = botsOn ? on : off; break;
+    case R_NIVEL:    snprintf(buf, n, "%s", BOT_NAMES[botLevel]); if (botLevel != 1) *col = mod; break;
+    case R_EQ1: case R_EQ2: case R_EQ3: case R_EQ4: {
+        int t = humanTeam[row - R_EQ1];
+        snprintf(buf, n, "%s", t ? "AZUL" : "ROJO");
+        *col = t ? COL(130, 170, 255) : COL(255, 130, 130);
+        break; }
+    case R_POTENTE:  snprintf(buf, n, "%s", powerOn ? "SI" : "NO");    *col = powerOn ? on : off; break;
+    case R_CURVO:    snprintf(buf, n, "%s", curveOn ? "SI" : "NO");    *col = curveOn ? on : off; break;
+    case R_INFINITO: snprintf(buf, n, "%s", infiniteOn ? "SI" : "NO"); *col = infiniteOn ? on : off; break;
+    case R_VEL:      snprintf(buf, n, "%d%%", SPEED_OPTS[speedIdx]);   if (speedIdx != 2) *col = mod; break;
+    case R_DESL:     snprintf(buf, n, "%s", LEVEL_NAMES[slideIdx]);    if (slideIdx != 2) *col = mod; break;
+    case R_FUERZA:   snprintf(buf, n, "%d%%", KICK_OPTS[kickIdx]);     if (kickIdx != 2) *col = mod; break;
+    case R_ENERGIA:  snprintf(buf, n, "%s", LEVEL_NAMES[energyIdx]);   if (energyIdx != 2) *col = mod; break;
+    case R_REBOTE:   snprintf(buf, n, "%s", LEVEL_NAMES[bounceIdx]);   if (bounceIdx != 2) *col = mod; break;
+    case R_TAM:      snprintf(buf, n, "%d%%", SIZE_OPTS[sizeIdx]);     if (sizeIdx != 2) *col = mod; break;
+    case R_TEX:      snprintf(buf, n, "%s", TEX_NAMES[texIdx]);        if (texIdx != 0) *col = mod; break;
     default: buf[0] = 0; break;
     }
 }
@@ -1508,17 +1741,19 @@ static void drawOptions(void) {
         optionRow(68 + i * 44, OPT_LABELS[row], v, optSel == row, vc);
     }
     // barra de desplazamiento a la izquierda
-    float th = 260.0f * 6 / 13;
+    float th = 260.0f * 6 / NSET;
     rect(7, 68, 9, 260, (GXColor){ 0, 0, 0, 110 });
-    rectG(8, 68 + optScroll * (260 - th) / 7, 7, th, COL(232, 242, 228), COL(150, 168, 150));
+    rectG(8, 68 + optScroll * (260 - th) / (NSET - 6), 7, th, COL(232, 242, 228), COL(150, 168, 150));
 
     // tarjeta de la derecha: cancha o balon segun la fila
-    bool ballRows = (optSel >= 9 && optSel <= 12);
-    bool playerRows = (optSel >= 6 && optSel <= 8);
+    bool teamRows = (optSel >= R_POR_LADO && optSel <= R_EQ4);
+    bool tirosRows = (optSel >= R_POTENTE && optSel <= R_INFINITO);
+    bool playerRows = (optSel >= R_VEL && optSel <= R_FUERZA);
+    bool ballRows = (optSel >= R_ENERGIA && optSel <= R_TEX);
     const Field *f = &FIELDS[fieldIdx];
-    char l[32];
+    char l[40];
     rect(417, 66, 206, 264, C_BLACK);
-    rect(420, 69, 200, 258, optSel == 0 ? C_YELLOW : COL(128, 150, 132));
+    rect(420, 69, 200, 258, optSel == R_CANCHA ? C_YELLOW : COL(128, 150, 132));
     rectG(424, 72, 192, 252, COL(112, 132, 118), COL(54, 68, 60));
     rectG(424, 72, 192, 70, (GXColor){ 255, 255, 255, 34 }, (GXColor){ 255, 255, 255, 0 });
     rect(430, 78, 180, 120, C_BLACK);
@@ -1561,20 +1796,35 @@ static void drawOptions(void) {
         textC(520, 292, 2, l, slideIdx != 2 ? mod : C_WHITE);
         snprintf(l, sizeof(l), "FUERZA: %d%%", KICK_OPTS[kickIdx]);
         textC(520, 308, 2, l, kickIdx != 2 ? mod : C_WHITE);
+    } else if (teamRows) {
+        int h[2], b[2];
+        composicion(h, b);
+        textC(520, 258, 2, "EQUIPOS", C_GREY);
+        snprintf(l, sizeof(l), "ROJO: %d JUG + %d BOT", h[0], b[0]);
+        textC(520, 278, 1.5f, l, COL(255, 140, 140));
+        snprintf(l, sizeof(l), "AZUL: %d JUG + %d BOT", h[1], b[1]);
+        textC(520, 294, 1.5f, l, COL(140, 175, 255));
+        if (botsOn) snprintf(l, sizeof(l), "NIVEL BOT: %s", BOT_NAMES[botLevel]);
+        else snprintf(l, sizeof(l), "SIN BOTS");
+        textC(520, 310, 1.5f, l, botsOn ? C_WHITE : C_GREY);
     } else {
         textC(520, 258, 2, "TIROS ESPECIALES", C_GREY);
         textC(520, 276, 2, powerOn ? "POTENTE: SI" : "POTENTE: NO", powerOn ? on : off);
         textC(520, 292, 2, curveOn ? "CURVO: SI" : "CURVO: NO", curveOn ? on : off);
         textC(520, 308, 2, infiniteOn ? "INFINITO: SI" : "INFINITO: NO", infiniteOn ? on : off);
     }
+    (void)tirosRows;
 
-    if (optSel == 5) {
+    if (optSel == R_INFINITO) {
         textCenterS(333, 1.5f, "BOTON: WIIMOTE 1   NUNCHUK C O B   CLASSIC B", C_YELLOW);
         if (powerOn && curveOn) textCenterS(348, 1.5f, "LANZA EL COMBO: POTENTE Y CURVO A LA VEZ, SIN CARGAR", C_WHITE);
         else if (powerOn)       textCenterS(348, 1.5f, "LANZA EL TIRO POTENTE SIN CARGAR", C_WHITE);
         else if (curveOn)       textCenterS(348, 1.5f, "LANZA EL TIRO CURVO SIN CARGAR", C_WHITE);
         else                    textCenterS(348, 1.5f, "ACTIVA TIRO POTENTE Y O TIRO CURVO PARA USARLO", COL(255, 170, 150));
-    } else if (optSel >= 6 && optSel <= 12) {
+    } else if (teamRows) {
+        textCenterS(338, 2, botsOn ? "LOS BOTS RELLENAN HASTA IGUALAR LOS EQUIPOS"
+                                   : "ACTIVA LOS BOTS PARA RELLENAR LOS EQUIPOS", botsOn ? C_YELLOW : C_GREY);
+    } else if (optSel >= R_VEL && optSel <= R_TEX) {
         textCenterS(338, 2, "EN AZUL: DISTINTO DEL VALOR NORMAL", mod);
     } else {
         textCenterS(338, 2, "TIROS ESPECIALES: 0.5 S DE CONTACTO",

@@ -445,6 +445,11 @@ static int botLevelT[2] = { 1, 1 };         // nivel de cada equipo (por ahora e
 static int humanTeam[4] = { 0, 1, 0, 1 };   // lado de cada Wiimote: 0 rojo, 1 azul
 static int slotIdx[MAXP];                   // puesto de formacion de cada jugador
 static int botTimer[MAXP];
+
+// Saque: el equipo que NO saca no puede entrar al circulo central hasta que el otro toque la pelota
+static bool kickoffActive = false;
+static int kickoffTeam = 0;                 // 0 rojo, 1 azul
+static int kickoffTimer = 0;
 static float botTx[MAXP], botTy[MAXP];
 
 // Mundo y camara (las canchas normales usan la pantalla de 640x480 sin zoom)
@@ -521,6 +526,29 @@ static void formacion(int n, int k, float *fx, float *fy) {
     *fy = f[k][1];
     float lim = (320.0f / zoom - 60.0f) / (FR - FL);   // que entre en la pantalla (estadio con zoom)
     if (*fx > lim) *fx = lim;
+}
+
+static void setKickoff(int t) {
+    int cnt[2] = { 0, 0 };
+    for (int i = 0; i < MAXP; i++) if (act[i]) cnt[team[i]]++;
+    if (cnt[t] == 0) t = 1 - t;
+    kickoffActive = (cnt[0] + cnt[1]) > 0 && cnt[t] > 0;
+    kickoffTeam = t;
+    kickoffTimer = 0;
+}
+
+// Mantiene a un jugador fuera del circulo central (el circulo mas su propio radio)
+static void keepOutCenter(Body *p) {
+    float R = (FB - FT) * 0.2f + p->r;
+    float dx = p->x - CX, dy = p->y - CY;
+    float d2 = dx * dx + dy * dy;
+    if (d2 >= R * R) return;
+    float d = sqrtf(d2);
+    if (d < 0.001f) { dx = 1.0f; dy = 0; d = 1.0f; }
+    p->x = CX + dx / d * R;
+    p->y = CY + dy / d * R;
+    float vn = (p->vx * dx + p->vy * dy) / d;       // quita la velocidad que lo empuja hacia el centro
+    if (vn < 0) { p->vx -= vn * dx / d; p->vy -= vn * dy / d; }
 }
 
 static void resetPositions(void) {
@@ -613,6 +641,7 @@ static void startMatch(void) {
     remainMs = TIME_OPTS[timeIdx] * 60000;
     sudden = false;
     resetPositions();
+    setKickoff(rand() % 2);          // al empezar, saca un equipo al azar
     updateCamera(true);
     state = ST_PLAY;
 }
@@ -753,6 +782,7 @@ static void checkGoal(void) {
     if (scorer >= 0) {
         score[scorer]++;
         lastScorer = scorer;
+        kickoffActive = false;
         state = ST_GOAL;
         timer = 120;
     }
@@ -792,6 +822,7 @@ static void botControls(int i, float *ax, float *ay, bool *kick) {
     for (int j = 0; j < MAXP; j++)
         if (j != i && isBot[j] && team[j] == t && dist2(&pl[j], &ball) < di) rank++;
     bool chase = rank < L->chasers;
+    if (kickoffActive && t != kickoffTeam) chase = false;   // el que no saca espera
 
     if (--botTimer[i] <= 0) {
         botTimer[i] = L->react + rand() % 3;
@@ -898,6 +929,7 @@ static void stepGame(void) {
                 pw = powerOn && charged;
                 cv = curveOn && charged;
             }
+            if (kickoffActive && team[i] == kickoffTeam) kickoffActive = false;   // patear tambien cuenta
             float power = KICK * kickMult * (pw ? POWER_MULT : 1.0f);
             ball.vx += nx * power;
             ball.vy += ny * power;
@@ -954,12 +986,20 @@ static void stepGame(void) {
 
         for (int i = 0; i < MAXP; i++) {
             if (!act[i]) continue;
+            if (kickoffActive) {
+                if (team[i] != kickoffTeam) keepOutCenter(&pl[i]);       // el otro equipo no puede acercarse
+                else {                                                    // el que saca: al tocar la pelota termina el saque
+                    float rs = pl[i].r + ball.r + 1.5f;
+                    if (dist2(&pl[i], &ball) < rs * rs) kickoffActive = false;
+                }
+            }
             collide(&pl[i], &ball, ballRest * 0.375f);
             for (int j = i + 1; j < MAXP; j++)
                 if (act[j]) collide(&pl[i], &pl[j], 0.5f);
             for (int k = 0; k < 4; k++) collide(&post[k], &pl[i], 0.3f);
             for (int k = 0; k < nObs; k++) collide(&obs[k], &pl[i], 0.2f);
             wallsPlayer(&pl[i]);
+            if (kickoffActive && team[i] != kickoffTeam) keepOutCenter(&pl[i]);
         }
         for (int k = 0; k < 4; k++) collide(&post[k], &ball, ballRest);
         for (int k = 0; k < nObs; k++) collide(&obs[k], &ball, ballRest + 0.1f > 1.0f ? 1.0f : ballRest + 0.1f);
@@ -980,9 +1020,10 @@ static void stepGame(void) {
     } else if (state == ST_GOAL) {
         if (--timer <= 0) {
             if (sudden || score[0] >= goalLimit || score[1] >= goalLimit) state = ST_END;
-            else { resetPositions(); state = ST_PLAY; }
+            else { resetPositions(); setKickoff(1 - lastScorer); state = ST_PLAY; }
         }
     }
+    if (kickoffActive && state == ST_PLAY && ++kickoffTimer > 900) kickoffActive = false;   // por si el que saca no se mueve
     updateCamera(false);
 }
 
@@ -1481,15 +1522,39 @@ static void setView(float x, float y, float w, float h) {
     GX_LoadProjectionMtx(proj, GX_ORTHOGRAPHIC);
 }
 
+// Circulo central marcado con el color del equipo que NO puede entrar
+static void drawKickoffZone(void) {
+    if (!kickoffActive) return;
+    GXColor c = (kickoffTeam == 0) ? C_BLUE : C_RED;           // color del equipo que espera
+    float R = (FB - FT) * 0.2f;
+    float pulso = 0.5f + 0.5f * sinf(uiFrame * 0.1f);
+    GXColor fill = { c.r, c.g, c.b, (u8)(26 + pulso * 26) };
+    GXColor edge = { c.r, c.g, c.b, (u8)(150 + pulso * 90) };
+    circle(CX, CY, R, fill);
+    ring(CX, CY, R, 4, edge);
+}
+
 static void drawGame(void) {
     setView(camX, camY, 640.0f / zoom, 480.0f / zoom);
     drawField();
+    drawKickoffZone();
     drawBall();
     for (int i = 0; i < MAXP; i++)
         if (act[i]) drawPlayer(i);
     setView(0, 0, 640, 480);          // marcador y letreros: siempre en la pantalla
 
     drawHud();
+    if (kickoffActive && state == ST_PLAY) {
+        const char *t = (kickoffTeam == 0) ? "SAQUE ROJO" : "SAQUE AZUL";
+        GXColor tc = (kickoffTeam == 0) ? C_RED : C_BLUE;
+        float w = textWidth(t, 1.5f) + 20;
+        rect(320 - w / 2, 70, w, 16, (GXColor){ 0, 0, 0, 190 });
+        rect(320 - w / 2, 70, w, 2, tc);
+        rect(320 - w / 2, 84, w, 2, tc);
+        rect(320 - w / 2, 70, 2, 16, tc);
+        rect(320 + w / 2 - 2, 70, 2, 16, tc);
+        textCenterS(73, 1.5f, t, C_WHITE);
+    }
     if (state == ST_GOAL) {
         textCenterS(222, 12, "GOL!", lastScorer == 0 ? C_RED : C_BLUE);
     }
@@ -2084,6 +2149,7 @@ int main(void) {
     step("6 - callbacks de apagado listos");
     step("7 - iniciando el juego...");
 
+    srand((unsigned)gettime());   // el saque inicial depende de la hora
     int frames = 0;
     u64 lastT = gettime();
     while (running) {
